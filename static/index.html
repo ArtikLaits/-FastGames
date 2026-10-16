@@ -91,11 +91,8 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
 
 async function tick(first){try{const s=first?await api("join",{code}):await api("state?code="+code);ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
   if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){ui={...ui,val:5,res:[],round:s.round}}draw()}
-  catch(e){$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+  catch(e){dead=1;clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
-let poll;
-async function tick(first){try{ /* ...тело без изменений... */ }
-  catch(e){clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
-tick(true);poll=setInterval(()=>tick(),1500);
+let poll,dead=0;tick(true).then(()=>{if(!dead)poll=setInterval(()=>tick(),1500)});
 </script></body></html>
