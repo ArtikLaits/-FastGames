@@ -6,11 +6,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-APP_LINK = os.getenv("APP_LINK", "")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
+APP_LINK = os.getenv("APP_LINK", "")    # например https://t.me/my_bot/volna
 SB_URL = os.getenv("SUPABASE_URL", "").rstrip("/") + "/rest/v1/rooms"
 SB_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
-http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Content-Type": "application/json"})
+http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Content-Type": "application/json"})  # ключ sb_secret_... только в apikey
 yt = YTMusic(language="ru")
 app = FastAPI()
 
@@ -46,7 +46,6 @@ def auth(init: str) -> dict:
     chk = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
     key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
     if not hmac.compare_digest(hmac.new(key, chk.encode(), hashlib.sha256).hexdigest(), h):
-        print(f"AUTH FAIL init_len={len(init)} has_hash={bool(h)} bot_id={BOT_TOKEN.split(':')[0]} token_len={len(BOT_TOKEN)}", flush=True)
         raise HTTPException(401, "Неверная подпись Telegram")
     u = json.loads(d["user"])
     return {"id": str(u["id"]), "name": u.get("first_name", "Игрок")}
@@ -170,7 +169,7 @@ def clue(b: ClueIn, x_init: str = Header("")):
     r = room_for(b.code, u["id"])
     if r["phase"] != "clue" or r["giver"] != u["id"]:
         raise HTTPException(400, "Сейчас не ваш ход")
-    r["clue"] = {k: str(b.clue.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "kind")}
+    r["clue"] = {k: str(b.clue.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "kind", "url")}
     r["phase"] = "guess"
     arm(r)
     save(r)
@@ -213,6 +212,15 @@ def restart(b: Code, x_init: str = Header("")):
     return view(r, u["id"])
 
 
+def itunes(q, kind):
+    r = httpx.get("https://itunes.apple.com/search", timeout=8,
+                  params=dict(term=q, media="music", entity="song" if kind == "songs" else "album", limit=6, country="US"))
+    return [dict(id=str(x.get("trackId") or x.get("collectionId") or ""),
+                 title=x.get("trackName") or x.get("collectionName") or "", artist=x.get("artistName", ""),
+                 thumb=(x.get("artworkUrl100") or "").replace("100x100", "200x200"), kind=kind,
+                 url=x.get("trackViewUrl") or x.get("collectionViewUrl") or "") for x in r.json().get("results", [])]
+
+
 @app.get("/api/search")
 def search(q: str, kind: str = "songs", x_init: str = Header("")):
     auth(x_init)
@@ -221,11 +229,18 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
     kind = "albums" if kind == "albums" else "songs"
     try:
         res = yt.search(q, filter=kind, limit=6)
-    except Exception:
-        raise HTTPException(502, "YouTube Music не ответил")
-    return [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
-                 artist=", ".join(a["name"] for a in x.get("artists") or []),
-                 thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind) for x in res]
+        out = [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
+                    artist=", ".join(a["name"] for a in x.get("artists") or []),
+                    thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind) for x in res]
+        if out:
+            return out
+    except Exception as e:
+        print(f"YT SEARCH FAIL {type(e).__name__}: {str(e)[:200]}", flush=True)
+    try:
+        return itunes(q, kind)
+    except Exception as e:
+        print(f"ITUNES FAIL {type(e).__name__}: {str(e)[:200]}", flush=True)
+        raise HTTPException(502, "Поиск музыки недоступен")
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
