@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, random, time
+import hashlib, hmac, json, os, random, re, time
 from urllib.parse import parse_qsl
 import httpx
 from fastapi import FastAPI, Header, HTTPException
@@ -214,37 +214,25 @@ def restart(b: Code, x_init: str = Header("")):
 
 def itunes_one(q, kind, country):
     r = httpx.get("https://itunes.apple.com/search", timeout=8,
-                  params=dict(term=q, media="music", entity="song" if kind == "songs" else "album", limit=12, country=country))
+                  params=dict(term=q, media="music", entity="song" if kind == "songs" else "album", limit=50, country=country))
     return [dict(id=str(x.get("trackId") or x.get("collectionId") or ""),
                  title=x.get("trackName") or x.get("collectionName") or "", artist=x.get("artistName", ""),
                  thumb=(x.get("artworkUrl100") or "").replace("100x100", "200x200"), kind=kind,
                  url=x.get("trackViewUrl") or x.get("collectionViewUrl") or "") for x in r.json().get("results", [])]
 
 
-def itunes(q, kind):
-    """Ищет сразу в нескольких магазинах Apple Music: каталоги по странам отличаются."""
-    from concurrent.futures import ThreadPoolExecutor
-    countries = ("RU", "US")
-    def safe(c):
-        try:
-            return itunes_one(q, kind, c)
-        except Exception as e:
-            print(f"ITUNES {c} FAIL {type(e).__name__}: {str(e)[:150]}", flush=True)
-            return []
-    with ThreadPoolExecutor(len(countries)) as ex:
-        lists = list(ex.map(safe, countries))
-    out, seen = [], set()
-    for i in range(max(map(len, lists), default=0)):  # чередуем магазины, чтобы лучшие совпадения были сверху
-        for lst in lists:
-            if i < len(lst):
-                x = lst[i]
-                k = (x["title"].lower(), x["artist"].lower())
-                if k not in seen and x["id"]:
-                    seen.add(k)
-                    out.append(x)
-    if not out:
-        raise RuntimeError("пусто")
-    return out[:12]
+def yt_one(q, kind):
+    return [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
+                 artist=", ".join(a["name"] for a in x.get("artists") or []),
+                 thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind)
+            for x in yt.search(q, filter=kind, limit=20)]
+
+
+def score(x, toks):
+    hay = re.sub(r"[^\w]+", " ", (x["title"] + " " + x["artist"]).lower())
+    words = hay.split()
+    hits = sum(t in words for t in toks) * 2 + sum(t in hay for t in toks)  # целое слово весит больше подстроки
+    return hits / (3 * len(toks)) if toks else 0
 
 
 @app.get("/api/search")
@@ -253,20 +241,30 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
     if len(q.strip()) < 2:
         return []
     kind = "albums" if kind == "albums" else "songs"
-    try:
-        res = yt.search(q, filter=kind, limit=6)
-        out = [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
-                    artist=", ".join(a["name"] for a in x.get("artists") or []),
-                    thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind) for x in res]
-        if out:
-            return out
-    except Exception as e:
-        print(f"YT SEARCH FAIL {type(e).__name__}: {str(e)[:200]}", flush=True)
-    try:
-        return itunes(q, kind)
-    except Exception as e:
-        print(f"ITUNES FAIL {type(e).__name__}: {str(e)[:200]}", flush=True)
+    from concurrent.futures import ThreadPoolExecutor
+    sources = [("YT", lambda: yt_one(q, kind))] + [(c, (lambda c=c: itunes_one(q, kind, c))) for c in ("US", "RU", "DE", "GB")]
+    ex = ThreadPoolExecutor(len(sources))
+    futs = [(n, ex.submit(f)) for n, f in sources]
+    lists = []
+    for n, f in futs:
+        try:
+            lists.append(f.result(timeout=9))
+        except Exception as e:
+            print(f"SEARCH {n} FAIL {type(e).__name__}: {str(e)[:150]}", flush=True)
+            lists.append([])
+    ex.shutdown(wait=False)
+    toks = [t for t in re.sub(r"[^\w]+", " ", q.lower()).split() if t]
+    out, seen = [], set()
+    for lst in lists:
+        for x in lst:
+            k = (re.sub(r"\W+", "", x["title"].lower()), re.sub(r"\W+", "", x["artist"].lower()))
+            if x["id"] and k not in seen:
+                seen.add(k)
+                out.append(x)
+    if not out:
         raise HTTPException(502, "Поиск музыки недоступен")
+    out.sort(key=lambda x: -score(x, toks))  # устойчивая сортировка: при равенстве YT выше, затем магазины по порядку
+    return out[:12]
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
