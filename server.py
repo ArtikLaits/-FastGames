@@ -284,7 +284,7 @@ def _get(url, **params):
     return httpx.get(url, timeout=8, params=params).json()
 
 
-def dz_tracks(album_id, n=4):
+def dz_tracks(album_id, n=100):
     d = _get(f"https://api.deezer.com/album/{album_id}/tracks", limit=n).get("data", [])
     return [dict(title=x.get("title", ""), url=x["preview"]) for x in d if x.get("preview")]
 
@@ -319,7 +319,7 @@ def it_preview(c):
         res = _get("https://itunes.apple.com/search", term=q, media="music", entity="album", limit=1, country=country).get("results", [])
         if not res:
             return []
-        tr = _get("https://itunes.apple.com/lookup", id=res[0]["collectionId"], entity="song", country=country).get("results", [])[1:5]
+        tr = _get("https://itunes.apple.com/lookup", id=res[0]["collectionId"], entity="song", country=country).get("results", [])[1:]
         return [dict(title=x.get("trackName", ""), url=x["previewUrl"]) for x in tr if x.get("previewUrl")]
     res = _get("https://itunes.apple.com/search", term=q, media="music", entity="song", limit=1, country=country).get("results", [])
     return [dict(title=x.get("trackName", ""), url=x["previewUrl"]) for x in res if x.get("previewUrl")]
