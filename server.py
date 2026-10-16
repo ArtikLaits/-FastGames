@@ -46,6 +46,7 @@ def auth(init: str) -> dict:
     chk = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
     key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
     if not hmac.compare_digest(hmac.new(key, chk.encode(), hashlib.sha256).hexdigest(), h):
+        print(f"AUTH FAIL init_len={len(init)} has_hash={bool(h)} bot_id={BOT_TOKEN.split(':')[0]} token_len={len(BOT_TOKEN)}", flush=True)
         raise HTTPException(401, "Неверная подпись Telegram")
     u = json.loads(d["user"])
     return {"id": str(u["id"]), "name": u.get("first_name", "Игрок")}
