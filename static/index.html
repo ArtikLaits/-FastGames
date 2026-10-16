@@ -24,7 +24,7 @@ input{width:100%;padding:13px;border:0;border-radius:12px;background:var(--panel
 .pl{display:flex;gap:10px;align-items:center;background:var(--panel);padding:10px;border-radius:12px;margin:8px 0}
 .pbtn{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--teal);color:#06302e;font:800 16px Manrope}
 .bar{height:6px;background:#2d3363;border-radius:3px;overflow:hidden;margin-bottom:4px}.bar i{display:block;height:100%;width:0;background:var(--teal)}
-.pn{flex:none;width:34px;padding:8px 0}
+.pa{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid #3a4080;background:none;color:var(--ink);font:400 22px/1 Manrope;padding:0}.pa:disabled{opacity:.3}
 </style></head><body><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
 const qs=new URLSearchParams(location.search),el=i=>document.getElementById(i),$=el("app");
@@ -55,11 +55,10 @@ const resHtml=()=>ui.res.map((c,i)=>card(c,"div",`data-i="${i}"`)).join("");
 const au=new Audio();au.preload="none";
 let pv={items:null,idx:0,state:"idle"};
 const PL=`<div id="pl"></div>`;
-const plHtml=()=>{const it=pv.items;
+const plHtml=()=>{const it=pv.items,n=it?it.length:0,m=n>1;
   if(pv.state==="none")return`<p class="err">Превью не нашлось, откройте трек по ссылке выше.</p>`;
-  return`<div class="pl"><button class="pbtn" id="pbtn">${pv.state==="loading"?"…":pv.state==="play"?"❚❚":"▶"}</button>
-    <div style="flex:1;min-width:0"><div class="bar"><i id="pbar"></i></div><small>${it?esc(it[pv.idx].title):"Послушать фрагмент"}</small></div>
-    ${it&&it.length>1?it.map((x,i)=>`<button class="chip pn ${i===pv.idx?"on":""}" data-n="${i}">${i+1}</button>`).join(""):""}</div>`};
+  return`<div class="pl">${m?`<button class="pa" data-d="-1" ${pv.idx<1?"disabled":""}>‹</button>`:""}<button class="pbtn" id="pbtn">${pv.state==="loading"?"…":pv.state==="play"?"❚❚":"▶"}</button>${m?`<button class="pa" data-d="1" ${pv.idx>=n-1?"disabled":""}>›</button>`:""}
+    <div style="flex:1;min-width:0"><div class="bar"><i id="pbar"></i></div><small>${it?(m?`${pv.idx+1}/${n} · `:"")+esc(it[pv.idx].title):"Послушать фрагмент"}</small></div></div>`};
 function playAt(i){pv.idx=i;au.src=pv.items[i].url;au.play().catch(()=>{pv.state="idle";bindPlayer()})}
 function bindPlayer(){const b=el("pl");if(!b)return;b.innerHTML=plHtml();
   const pb=el("pbtn");if(pb)pb.onclick=async()=>{
@@ -68,8 +67,9 @@ function bindPlayer(){const b=el("pl");if(!b)return;b.innerHTML=plHtml();
       try{pv.items=await api("preview?code="+code)}catch(e){pv.items=[]}
       if(!pv.items.length){pv.items=null;pv.state="none";return bindPlayer()}}
     playAt(pv.idx)};
-  b.querySelectorAll(".pn").forEach(x=>x.onclick=()=>playAt(+x.dataset.n))}
-au.onplay=()=>{pv.state="play";bindPlayer()};au.onpause=au.onended=()=>{pv.state="idle";bindPlayer()};
+  b.querySelectorAll(".pa").forEach(x=>x.onclick=()=>playAt(pv.idx+ +x.dataset.d))}
+au.onplay=()=>{pv.state="play";bindPlayer()};au.onpause=()=>{pv.state="idle";bindPlayer()};
+au.onended=()=>{if(pv.items&&pv.idx+1<pv.items.length)playAt(pv.idx+1);else{pv.state="idle";bindPlayer()}};
 au.ontimeupdate=()=>{const p=el("pbar");if(p&&au.duration)p.style.width=au.currentTime/au.duration*100+"%"};
 const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAttribute("src")};
 
