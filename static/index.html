@@ -46,11 +46,11 @@ function bindDial(){const s=el("dial");if(!s)return;
   s.onpointerdown=e=>{s.setPointerCapture(e.pointerId);mv(e);s.onpointermove=mv};s.onpointerup=()=>s.onpointermove=null}
 
 const card=(c,tag="div",x="")=>`<${tag} class="row" ${x}><img src="${esc(c.thumb)}"><div><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small></div></${tag}>`;
-const clueCard=c=>c?card(c,"a",`href="${c.kind==="albums"?"https://music.youtube.com/browse/":"https://music.youtube.com/watch?v="}${esc(c.id)}" target="_blank"`):"";
+const clueCard=c=>c?card(c,"a",`href="${c.url?esc(c.url):(c.kind==="albums"?"https://music.youtube.com/browse/":"https://music.youtube.com/watch?v=")+esc(c.id)}" target="_blank"`):"";
 const resHtml=()=>ui.res.map((c,i)=>card(c,"div",`data-i="${i}"`)).join("");
 const opt=(k,v,t,sub)=>`<button class="opt ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}"><b>${t}</b><br><small>${sub}</small></button>`;
 let T;const onInput=v=>{clearTimeout(T);T=setTimeout(async()=>{
-  ui.res=v.trim().length<2?[]:await api("search?kind="+ui.kind+"&q="+encodeURIComponent(v)).catch(()=>[]);el("res").innerHTML=resHtml()},350)};
+  ui.res=v.trim().length<2?[]:await api("search?kind="+ui.kind+"&q="+encodeURIComponent(v)).catch(e=>(ui.err=e.message,[]));el("res").innerHTML=ui.res.length||!ui.err?resHtml():`<p class="err">${esc(ui.err)}</p>`;ui.err=""},350)};
 
 function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,rounds=s.mode==="rounds";
   const nm=id=>esc(s.players.find(p=>p.id===id)?.name||""),word=ui.kind==="albums"?"альбом":"трек";
