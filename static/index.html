@@ -94,5 +94,8 @@ async function tick(first){try{const s=first?await api("join",{code}):await api(
   catch(e){$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
-tick(true);setInterval(()=>tick(),1500);
+let poll;
+async function tick(first){try{ /* ...тело без изменений... */ }
+  catch(e){clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+tick(true);poll=setInterval(()=>tick(),1500);
 </script></body></html>
