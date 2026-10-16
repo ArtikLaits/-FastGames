@@ -228,6 +228,13 @@ def yt_one(q, kind):
             for x in yt.search(q, filter=kind, limit=20)]
 
 
+def deezer_one(q, kind):
+    r = httpx.get("https://api.deezer.com/search" + ("" if kind == "songs" else "/album"), timeout=8, params=dict(q=q, limit=40))
+    return [dict(id="dz" + str(x.get("id")), title=x.get("title", ""), artist=(x.get("artist") or {}).get("name", ""),
+                 thumb=(x.get("album") or x).get("cover_medium", ""), kind=kind, url=x.get("link", ""))
+            for x in r.json().get("data", [])]
+
+
 def score(x, toks):
     hay = re.sub(r"[^\w]+", " ", (x["title"] + " " + x["artist"]).lower())
     words = hay.split()
@@ -242,7 +249,7 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
         return []
     kind = "albums" if kind == "albums" else "songs"
     from concurrent.futures import ThreadPoolExecutor
-    sources = [("YT", lambda: yt_one(q, kind))] + [(c, (lambda c=c: itunes_one(q, kind, c))) for c in ("US", "RU", "DE", "GB")]
+    sources = [("YT", lambda: yt_one(q, kind)), ("DZ", lambda: deezer_one(q, kind))] + [(c, (lambda c=c: itunes_one(q, kind, c))) for c in ("US", "RU", "DE", "GB")]
     ex = ThreadPoolExecutor(len(sources))
     futs = [(n, ex.submit(f)) for n, f in sources]
     lists = []
