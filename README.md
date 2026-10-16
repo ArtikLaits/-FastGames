@@ -1,0 +1,2 @@
+# -FastGames
+Fast Game Bot
