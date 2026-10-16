@@ -52,7 +52,7 @@ def auth(init: str) -> dict:
 
 
 def blank(code):
-    return dict(code=code, players=[], mode="rounds", roles="swap", phase="lobby", round=0, giver=None,
+    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", phase="lobby", round=0, giver=None,
                 target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
                 first=0, timer=0, deadline=None, lives=0, lives_max=0)
 
@@ -79,7 +79,7 @@ def room_for(code, uid):
 
 
 def view(r, uid):
-    keys = ("code", "players", "mode", "roles", "phase", "round", "giver", "clue", "guess",
+    keys = ("code", "players", "mode", "roles", "kind", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
     v.update(me=uid, link=APP_LINK, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
@@ -116,6 +116,7 @@ class Code(BaseModel):
 
 class StartIn(Code):
     mode: str
+    kind: str = "songs"
     roles: str
     timer: int = 0
     lives: int = 3
@@ -155,6 +156,7 @@ def start(b: StartIn, x_init: str = Header("")):
         raise HTTPException(400, "Начать может создатель комнаты, когда зашёл друг")
     r["mode"] = "endless" if b.mode == "endless" else "rounds"
     r["roles"] = b.roles if b.roles in ("swap", "host", "guest", "random") else "swap"
+    r["kind"] = "albums" if b.kind == "albums" else "songs"
     r["first"] = random.randint(0, 1) if r["roles"] == "random" else 0
     r["timer"] = 0 if b.timer <= 0 else max(5, min(600, b.timer))
     r["lives_max"] = r["lives"] = max(1, min(20, b.lives))
@@ -170,6 +172,7 @@ def clue(b: ClueIn, x_init: str = Header("")):
     if r["phase"] != "clue" or r["giver"] != u["id"]:
         raise HTTPException(400, "Сейчас не ваш ход")
     r["clue"] = {k: str(b.clue.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "kind", "url")}
+    r["clue"]["kind"] = r["kind"]  # тип выбранного определяет режим комнаты
     r["phase"] = "guess"
     arm(r)
     save(r)
@@ -272,6 +275,81 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
         raise HTTPException(502, "Поиск музыки недоступен")
     out.sort(key=lambda x: -score(x, toks))  # устойчивая сортировка: при равенстве YT выше, затем магазины по порядку
     return out[:12]
+
+
+PV = {}  # кеш превью: (kind, id) -> (время, список); ссылки Deezer живут недолго, поэтому кеш короткий
+
+
+def _get(url, **params):
+    return httpx.get(url, timeout=8, params=params).json()
+
+
+def dz_tracks(album_id, n=4):
+    d = _get(f"https://api.deezer.com/album/{album_id}/tracks", limit=n).get("data", [])
+    return [dict(title=x.get("title", ""), url=x["preview"]) for x in d if x.get("preview")]
+
+
+def dz_preview(c):
+    kind, cid = c.get("kind"), c.get("id", "")
+    art, title = c.get("artist", ""), c.get("title", "")
+    if kind == "albums":
+        if cid.startswith("dz"):
+            return dz_tracks(cid[2:])
+        for q in (f'artist:"{art}" album:"{title}"', f"{art} {title}"):
+            res = _get("https://api.deezer.com/search/album", q=q, limit=1).get("data", [])
+            if res:
+                return dz_tracks(res[0]["id"])
+        return []
+    if cid.startswith("dz"):
+        x = _get(f"https://api.deezer.com/track/{cid[2:]}")
+        if x.get("preview"):
+            return [dict(title=x.get("title", ""), url=x["preview"])]
+    for q in (f'artist:"{art}" track:"{title}"', f"{art} {title}"):
+        res = _get("https://api.deezer.com/search", q=q, limit=1).get("data", [])
+        if res and res[0].get("preview"):
+            return [dict(title=res[0].get("title", ""), url=res[0]["preview"])]
+    return []
+
+
+def it_preview(c):
+    m = re.search(r"apple\.com/([a-z]{2})/", c.get("url", ""))
+    country = m.group(1).upper() if m else "US"
+    q = f'{c.get("artist", "")} {c.get("title", "")}'.strip()
+    if c.get("kind") == "albums":
+        res = _get("https://itunes.apple.com/search", term=q, media="music", entity="album", limit=1, country=country).get("results", [])
+        if not res:
+            return []
+        tr = _get("https://itunes.apple.com/lookup", id=res[0]["collectionId"], entity="song", country=country).get("results", [])[1:5]
+        return [dict(title=x.get("trackName", ""), url=x["previewUrl"]) for x in tr if x.get("previewUrl")]
+    res = _get("https://itunes.apple.com/search", term=q, media="music", entity="song", limit=1, country=country).get("results", [])
+    return [dict(title=x.get("trackName", ""), url=x["previewUrl"]) for x in res if x.get("previewUrl")]
+
+
+def find_previews(c):
+    for f in (dz_preview, it_preview):  # сначала Deezer, если не нашлось — iTunes
+        try:
+            out = f(c)
+            if out:
+                return out
+        except Exception as e:
+            print(f"PREVIEW {f.__name__} FAIL {type(e).__name__}: {str(e)[:150]}", flush=True)
+    return []
+
+
+@app.get("/api/preview")
+def preview(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(code, u["id"])
+    c = r["clue"]
+    if not c or r["phase"] not in ("guess", "reveal"):
+        raise HTTPException(400, "Трек ещё не выбран")
+    key = (c.get("kind"), c.get("id"))
+    hit = PV.get(key)
+    if not hit or time.time() - hit[0] > 600:
+        if len(PV) > 200:
+            PV.clear()
+        hit = PV[key] = (time.time(), find_previews(c))
+    return hit[1]
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
