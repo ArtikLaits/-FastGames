@@ -1,0 +1,231 @@
+import hashlib, hmac, json, os, random, time
+from urllib.parse import parse_qsl
+import httpx
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from ytmusicapi import YTMusic
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
+APP_LINK = os.getenv("APP_LINK", "")    # например https://t.me/my_bot/volna
+SB_URL = os.getenv("SUPABASE_URL", "").rstrip("/") + "/rest/v1/rooms"
+SB_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
+http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Authorization": "Bearer " + SB_KEY,
+                                         "Content-Type": "application/json"})
+yt = YTMusic(language="ru")
+app = FastAPI()
+
+QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
+GRACE = 2  # запас на задержку сети при проверке таймера (сек)
+
+
+def points(d: int) -> int:
+    """Точное попадание 250, ±1 — 175, дальше 0."""
+    return 250 if d == 0 else 175 if d == 1 else 0
+
+
+def load(code):
+    resp = http.get(SB_URL, params={"code": "eq." + code, "select": "data"})
+    if resp.is_error:
+        raise HTTPException(502, "База недоступна")
+    rows = resp.json()
+    return {**blank(code), **rows[0]["data"]} if rows else None
+
+
+def save(r):
+    resp = http.post(SB_URL, headers={"Prefer": "resolution=merge-duplicates"}, json={"code": r["code"], "data": r})
+    if resp.is_error:
+        raise HTTPException(502, "База недоступна")
+
+
+def auth(init: str) -> dict:
+    if not BOT_TOKEN:  # X-Init = "debug:имя"
+        n = init.split(":", 1)[-1] or "player"
+        return {"id": n, "name": n}
+    d = dict(parse_qsl(init))
+    h = d.pop("hash", "")
+    chk = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
+    key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(hmac.new(key, chk.encode(), hashlib.sha256).hexdigest(), h):
+        raise HTTPException(401, "Неверная подпись Telegram")
+    u = json.loads(d["user"])
+    return {"id": str(u["id"]), "name": u.get("first_name", "Игрок")}
+
+
+def blank(code):
+    return dict(code=code, players=[], mode="rounds", roles="swap", phase="lobby", round=0, giver=None,
+                target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
+                first=0, timer=0, deadline=None, lives=0, lives_max=0)
+
+
+def arm(r):
+    r["deadline"] = time.time() + r["timer"] if r["timer"] else None
+
+
+def new_round(r):
+    r["round"] += 1
+    ids = [p["id"] for p in r["players"]]
+    if r["roles"] in ("swap", "random"):  # random: первый ведущий выбран при старте, дальше чередуемся
+        r["giver"] = ids[(r["first"] + r["round"] - 1) % 2]
+    else:
+        r["giver"] = ids[0 if r["roles"] == "host" else 1]
+    r.update(target=random.randint(1, 10), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
+
+
+def room_for(code, uid):
+    r = load(code.upper())
+    if not r or uid not in [p["id"] for p in r["players"]]:
+        raise HTTPException(404, "Комната не найдена")
+    return r
+
+
+def view(r, uid):
+    keys = ("code", "players", "mode", "roles", "phase", "round", "giver", "clue", "guess",
+            "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
+    v = {k: r[k] for k in keys}
+    v.update(me=uid, link=APP_LINK, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
+             left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None)
+    if uid == r["giver"] or r["phase"] in ("reveal", "finished"):
+        v["target"] = r["target"]  # оценка скрыта от угадывающего до раскрытия
+    return v
+
+
+def finish(r, g):
+    """Завершает раунд. g=None — время вышло."""
+    gained = 0 if g is None else points(abs(g - r["target"]))
+    c = r["clue"] or {"title": "Время вышло", "artist": ""}
+    r.update(guess=g, gained=gained, total=r["total"] + gained, phase="reveal", deadline=None)
+    r["streak"] = r["streak"] + 1 if gained > 0 else 0  # «победа» = положительные очки
+    r["best"] = max(r["best"], r["streak"])
+    r["history"].append(dict(title=c["title"], artist=c["artist"], target=r["target"], guess=g, gained=gained))
+    if gained <= 0 and r["mode"] == "endless":  # промах (или просроченный ход) стоит жизни
+        r["lives"] -= 1
+    r["over"] = (r["mode"] == "rounds" and r["round"] >= ROUNDS) or (r["mode"] == "endless" and r["lives"] <= 0)
+
+
+def expire(r) -> bool:
+    """Проверка таймера: вызывается при каждом опросе состояния и при ходах."""
+    if r["deadline"] and r["phase"] == "guess" and time.time() > r["deadline"] + GRACE:
+        finish(r, None)
+        save(r)
+        return True
+    return False
+
+
+class Code(BaseModel):
+    code: str
+
+class StartIn(Code):
+    mode: str
+    roles: str
+    timer: int = 0
+    lives: int = 3
+
+class ClueIn(Code):
+    clue: dict
+
+class GuessIn(Code):
+    value: int
+
+
+@app.post("/api/join")
+def join(b: Code, x_init: str = Header("")):
+    u, code = auth(x_init), b.code.upper()
+    r = load(code) or blank(code)
+    if u["id"] not in [p["id"] for p in r["players"]]:
+        if len(r["players"]) >= 2:
+            raise HTTPException(409, "В комнате уже двое")
+        r["players"].append(u)
+        save(r)
+    return view(r, u["id"])
+
+
+@app.get("/api/state")
+def state(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(code, u["id"])
+    expire(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/start")
+def start(b: StartIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(b.code, u["id"])
+    if r["players"][0]["id"] != u["id"] or len(r["players"]) < 2 or r["phase"] != "lobby":
+        raise HTTPException(400, "Начать может создатель комнаты, когда зашёл друг")
+    r["mode"] = "endless" if b.mode == "endless" else "rounds"
+    r["roles"] = b.roles if b.roles in ("swap", "host", "guest", "random") else "swap"
+    r["first"] = random.randint(0, 1) if r["roles"] == "random" else 0
+    r["timer"] = 0 if b.timer <= 0 else max(5, min(600, b.timer))
+    r["lives_max"] = r["lives"] = max(1, min(20, b.lives))
+    new_round(r)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/clue")
+def clue(b: ClueIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(b.code, u["id"])
+    if r["phase"] != "clue" or r["giver"] != u["id"]:
+        raise HTTPException(400, "Сейчас не ваш ход")
+    r["clue"] = {k: str(b.clue.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "kind")}
+    r["phase"] = "guess"
+    arm(r)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/guess")
+def guess(b: GuessIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(b.code, u["id"])
+    if expire(r):
+        raise HTTPException(400, "Время вышло")
+    if r["phase"] != "guess" or r["giver"] == u["id"]:
+        raise HTTPException(400, "Сейчас не ваш ход")
+    finish(r, max(1, min(10, b.value)))
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/next")
+def nxt(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(b.code, u["id"])
+    if r["phase"] == "reveal":
+        if r["over"]:
+            r["phase"] = "finished"
+        else:
+            new_round(r)
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/restart")
+def restart(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = room_for(b.code, u["id"])
+    if r["phase"] == "finished":
+        r.update(blank(r["code"]), players=r["players"])
+        save(r)
+    return view(r, u["id"])
+
+
+@app.get("/api/search")
+def search(q: str, kind: str = "songs", x_init: str = Header("")):
+    auth(x_init)
+    if len(q.strip()) < 2:
+        return []
+    kind = "albums" if kind == "albums" else "songs"
+    try:
+        res = yt.search(q, filter=kind, limit=6)
+    except Exception:
+        raise HTTPException(502, "YouTube Music не ответил")
+    return [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
+                 artist=", ".join(a["name"] for a in x.get("artists") or []),
+                 thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind) for x in res]
+
+
+app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
