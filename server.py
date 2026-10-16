@@ -6,10 +6,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
-BOT_TOKEN = os.getenv("8536296705:AAHneWZYEZ0cl2r_daIS2hb0bByY-dANLaM", "")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 APP_LINK = os.getenv("APP_LINK", "")
-SB_URL = os.getenv("https://dqfchkgiqrjtsofxdljl.supabase.co", "").rstrip("/") + "/rest/v1/rooms"
-SB_KEY = os.getenv("sb_secret_pA_9chFdoMO47mQ_Ak-X3A_as5J1BFz", "")
+SB_URL = os.getenv("SUPABASE_URL", "").rstrip("/") + "/rest/v1/rooms"
+SB_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
 http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Content-Type": "application/json"})
 yt = YTMusic(language="ru")
 app = FastAPI()
