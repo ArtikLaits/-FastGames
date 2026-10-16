@@ -212,13 +212,39 @@ def restart(b: Code, x_init: str = Header("")):
     return view(r, u["id"])
 
 
-def itunes(q, kind):
+def itunes_one(q, kind, country):
     r = httpx.get("https://itunes.apple.com/search", timeout=8,
-                  params=dict(term=q, media="music", entity="song" if kind == "songs" else "album", limit=6, country="US"))
+                  params=dict(term=q, media="music", entity="song" if kind == "songs" else "album", limit=12, country=country))
     return [dict(id=str(x.get("trackId") or x.get("collectionId") or ""),
                  title=x.get("trackName") or x.get("collectionName") or "", artist=x.get("artistName", ""),
                  thumb=(x.get("artworkUrl100") or "").replace("100x100", "200x200"), kind=kind,
                  url=x.get("trackViewUrl") or x.get("collectionViewUrl") or "") for x in r.json().get("results", [])]
+
+
+def itunes(q, kind):
+    """Ищет сразу в нескольких магазинах Apple Music: каталоги по странам отличаются."""
+    from concurrent.futures import ThreadPoolExecutor
+    countries = ("RU", "US")
+    def safe(c):
+        try:
+            return itunes_one(q, kind, c)
+        except Exception as e:
+            print(f"ITUNES {c} FAIL {type(e).__name__}: {str(e)[:150]}", flush=True)
+            return []
+    with ThreadPoolExecutor(len(countries)) as ex:
+        lists = list(ex.map(safe, countries))
+    out, seen = [], set()
+    for i in range(max(map(len, lists), default=0)):  # чередуем магазины, чтобы лучшие совпадения были сверху
+        for lst in lists:
+            if i < len(lst):
+                x = lst[i]
+                k = (x["title"].lower(), x["artist"].lower())
+                if k not in seen and x["id"]:
+                    seen.add(k)
+                    out.append(x)
+    if not out:
+        raise RuntimeError("пусто")
+    return out[:12]
 
 
 @app.get("/api/search")
