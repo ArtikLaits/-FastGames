@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, random, re, time
+import hashlib, hmac, json, math, os, random, re, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
@@ -21,9 +21,25 @@ SCALES = ("classic", "mood", "energy", "time", "hard", "party", "fame", "old", "
 GRACE = 2  # запас на задержку сети при проверке таймера (сек)
 
 
-def points(d: float) -> int:
+DIFFS = ("easy", "normal", "hard")
+ZONES = {"easy": (0.55, 1.5), "normal": (0.4, 1.2), "hard": (0.28, 0.9)}  # обычный режим: (зелёная, оранжевая) полуширина
+E_START, E_FLOOR = (0.5, 1.5), (0.18, 0.54)  # бесконечный режим: зоны стартуют широкими и сужаются, но не уже этого минимума
+TAU = {"easy": 14, "normal": 8, "hard": 4}  # скорость сужения: чем меньше, тем быстрее зона доходит до минимума
+
+
+def zones(r):
+    """Полуширина зелёной и оранжевой зон для текущего раунда.
+    Обычный режим: постоянная, зависит от сложности.
+    Бесконечный: зона = минимум + (старт - минимум) * exp(-(раунд-1)/TAU), поэтому сужается плавно и никогда не пропадает."""
+    if r["mode"] != "endless":
+        return ZONES[r["diff"]]
+    k = math.exp(-(r["round"] - 1) / TAU[r["diff"]])
+    return tuple(round(f + (st - f) * k, 2) for st, f in zip(E_START, E_FLOOR))
+
+
+def points(d: float, green: float = GREEN, orange: float = ORANGE) -> int:
     """Зелёная зона 250, оранжевая 175, дальше 0."""
-    return 250 if d <= GREEN else 175 if d <= ORANGE else 0
+    return 250 if d <= green else 175 if d <= orange else 0
 
 
 def load(code):
@@ -77,7 +93,7 @@ def auth(init: str) -> dict:
 
 
 def blank(code):
-    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", scales=["classic"], scale="", phase="lobby", round=0, giver=None,
+    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", diff="normal", green=GREEN, orange=ORANGE, scales=["classic"], scale="", phase="lobby", round=0, giver=None,
                 target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
                 first=0, timer=0, deadline=None, lives=0, lives_max=0)
 
@@ -95,7 +111,8 @@ def new_round(r):
         r["giver"] = ids[0 if r["roles"] == "host" else 1]
     pool = [x for x in r["scales"] if x != r.get("scale")] or r["scales"]  # одну и ту же шкалу подряд не даём
     r["scale"] = random.choice(pool)
-    r.update(target=round(random.uniform(1 + ORANGE, 10 - ORANGE), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
+    r["green"], r["orange"] = zones(r)
+    r.update(target=round(random.uniform(1 + r["orange"], 10 - r["orange"]), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
 
 
 def room_for(code, uid):
@@ -109,7 +126,7 @@ def view(r, uid):
     keys = ("code", "players", "mode", "roles", "kind", "scale", "scales", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
-    v.update(me=uid, link=APP_LINK, green=GREEN, orange=ORANGE, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
+    v.update(me=uid, link=APP_LINK, green=r["green"], orange=r["orange"], quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
              left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None)
     if uid == r["giver"] or r["phase"] in ("reveal", "finished"):
         v["target"] = r["target"]  # оценка скрыта от угадывающего до раскрытия
@@ -118,7 +135,7 @@ def view(r, uid):
 
 def finish(r, g):
     """Завершает раунд. g=None — время вышло."""
-    gained = 0 if g is None else points(abs(g - r["target"]))
+    gained = 0 if g is None else points(abs(g - r["target"]), r["green"], r["orange"])
     c = r["clue"] or {"title": "Время вышло", "artist": ""}
     r.update(guess=g, gained=gained, total=r["total"] + gained, phase="reveal", deadline=None)
     r["streak"] = r["streak"] + 1 if gained > 0 else 0  # «победа» = положительные очки
@@ -144,6 +161,7 @@ class Code(BaseModel):
 class StartIn(Code):
     mode: str
     kind: str = "songs"
+    diff: str = "normal"
     scales: list[str] = ["classic"]
     roles: str
     timer: int = 0
@@ -203,6 +221,7 @@ def start(b: StartIn, x_init: str = Header("")):
     r["mode"] = "endless" if b.mode == "endless" else "rounds"
     r["roles"] = b.roles if b.roles in ("swap", "host", "guest", "random") else "swap"
     r["kind"] = "albums" if b.kind == "albums" else "songs"
+    r["diff"] = b.diff if b.diff in DIFFS else "normal"
     r["first"] = random.randint(0, 1) if r["roles"] in ("swap", "random") else 0  # в режиме «меняемся» первый ведущий случайный
     r["scales"] = [x for x in dict.fromkeys(b.scales) if x in SCALES] or ["classic"]
     r["timer"] = 0 if b.timer <= 0 else max(5, min(600, b.timer))
@@ -257,7 +276,7 @@ def restart(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
     if r["phase"] == "finished":  # реванш: те же игроки и настройки, новая партия сразу
-        keep = {k: r[k] for k in ("players", "mode", "roles", "kind", "timer", "scales", "lives_max")}
+        keep = {k: r[k] for k in ("players", "mode", "roles", "kind", "diff", "timer", "scales", "lives_max")}
         r.update(blank(r["code"]), **keep)
         r["lives"] = r["lives_max"]
         r["first"] = random.randint(0, 1) if r["roles"] in ("swap", "random") else 0
