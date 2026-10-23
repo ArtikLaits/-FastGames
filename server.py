@@ -122,6 +122,9 @@ class StartIn(Code):
     timer: int = 0
     lives: int = 3
 
+class JoinIn(Code):
+    create: bool = False
+
 class ClueIn(Code):
     clue: dict
 
@@ -130,9 +133,13 @@ class GuessIn(Code):
 
 
 @app.post("/api/join")
-def join(b: Code, x_init: str = Header("")):
+def join(b: JoinIn, x_init: str = Header("")):
     u, code = auth(x_init), b.code.upper()
-    r = load(code) or blank(code)
+    r = load(code)
+    if not r:
+        if not b.create:
+            raise HTTPException(404, "Комната с таким кодом не найдена")
+        r = blank(code)
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
             raise HTTPException(409, "В комнате уже двое")
