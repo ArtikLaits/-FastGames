@@ -25,11 +25,28 @@ input{width:100%;padding:13px;border:0;border-radius:12px;background:var(--panel
 .pbtn{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--teal);color:#06302e;font:800 16px Manrope}
 .bar{height:6px;background:#2d3363;border-radius:3px;overflow:hidden;margin-bottom:4px}.bar i{display:block;height:100%;width:0;background:var(--teal)}
 .pa{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid #3a4080;background:none;color:var(--ink);font:400 22px/1 Manrope;padding:0}.pa:disabled{opacity:.3}
+.top .back{background:none;border:0;color:var(--dim);font:600 14px Manrope;padding:0}
+.lbl{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+.seg{display:grid;grid-template-columns:repeat(var(--n,2),1fr);gap:6px}
+.seg .chip{padding:10px 4px;font-size:14px;font-weight:600}
+.hint{display:block;margin-top:6px}
+.plr{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
+.pch{padding:6px 12px;border-radius:999px;background:var(--panel);font-size:14px}.pch.wait{background:none;border:1px dashed #3a4080;color:var(--dim)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:14px}
+.two label{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.two input{margin-top:6px;padding:11px}
+.acts{display:grid;gap:8px;margin-top:16px}.acts .main{margin:0}
+.sec{width:100%;padding:13px;border:1px solid #3a4080;border-radius:12px;background:none;color:var(--ink);font:700 15px Manrope}
+.game{display:flex;gap:14px;align-items:center;background:var(--panel);padding:16px;border-radius:16px;margin:10px 0;border:1px solid #3a4080;cursor:pointer}
+.game .gi{flex:none;font-size:28px;width:52px;height:52px;display:grid;place-items:center;background:#2d3363;border-radius:12px}
+.game.soon{opacity:.55;cursor:default;border-style:dashed}
+.join{display:flex;gap:8px}.join input{margin:0;text-align:center;letter-spacing:.2em;text-transform:uppercase}
+.join .main{width:auto;margin:0;padding:0 22px}
 </style></head><body><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
 const qs=new URLSearchParams(location.search),el=i=>document.getElementById(i),$=el("app");
 const init=tg?.initData||"debug:"+(qs.get("u")||"player");
-const code=(tg?.initDataUnsafe?.start_param||qs.get("room")||Math.random().toString(36).slice(2,7)).toUpperCase();
+let code="",poll;
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt=n=>(n>0?"+":"")+n;
 const api=async(p,b)=>{const r=await fetch("/api/"+p,{method:b?"POST":"GET",headers:{"X-Init":init,"Content-Type":"application/json"},body:b&&JSON.stringify(b)});
@@ -79,7 +96,7 @@ au.onended=()=>{if(pv.items&&pv.idx+1<pv.items.length)playAt(pv.idx+1);else{pv.s
 au.ontimeupdate=()=>{const p=el("pbar");if(p&&au.duration)p.style.width=au.currentTime/au.duration*100+"%"};
 const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAttribute("src")};
 
-const opt=(k,v,t,sub)=>`<button class="opt ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}"><b>${t}</b><br><small>${sub}</small></button>`;
+const segc=(k,o,hint,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>${hint?`<small class="hint">${hint[ui[k]]}</small>`:""}`;
 let T;const onInput=v=>{clearTimeout(T);T=setTimeout(async()=>{
   ui.res=v.trim().length<2?[]:await api("search?kind="+S.kind+"&q="+encodeURIComponent(v)).catch(e=>(ui.err=e.message,[]));el("res").innerHTML=ui.res.length||!ui.err?resHtml():`<p class="err">${esc(ui.err)}</p>`;ui.err=""},350)};
 
@@ -88,14 +105,15 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
   const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span></div>`;
   let h;
   if(s.phase==="lobby"){
-    if(!host)h=`<h1>Волна</h1><p>Комната ${s.code}. Ждём, пока ${nm(s.players[0].id)} выберет режим и начнёт игру.</p>`;
-    else h=`<h1>Волна</h1><p>Что загадываем</p>${opt("kind","songs","Треки","Оцениваем отдельные песни")}${opt("kind","albums","Альбомы","Оцениваем альбомы целиком")}
-      <p>Режим</p>${opt("mode","rounds","5 раундов",`Набрать ${s.quota} очков`)}${opt("mode","endless","Бесконечный","Играем, пока не кончатся жизни")}
-      <p>Кто загадывает</p>${opt("roles","swap","Меняемся","Начинаю я, дальше по очереди")}${opt("roles","random","Случайный старт","Первого ведущего выберем случайно, дальше по очереди")}${opt("roles","host","Загадываю я","Друг всю игру угадывает")}${opt("roles","guest","Загадывает друг","Я всю игру угадываю")}
-      ${ui.mode==="endless"?`<p>Жизни</p><input type="number" min="1" max="20" placeholder="Сколько жизней" value="${ui.lives||""}" oninput="ui.lives=+this.value||0">`:""}
-      <p>Таймер на выбор оценки</p><input type="number" min="5" max="600" placeholder="Секунд (пусто — без таймера)" value="${ui.timer||""}" oninput="ui.timer=+this.value||0">
-      ${s.players.length<2?`<button class="main" id="share">Позвать друга</button>`:`<p>${nm(s.players[1].id)} в комнате.</p>`}
-      <button class="main" id="start" ${s.players.length<2?"disabled":""}>Начать игру</button>`}
+    const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
+    const hd=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span></div>`;
+    if(!host)h=hd+`<h1>Волна</h1><div class="plr">${pl}</div><p>Ждём, пока ${nm(s.players[0].id)} выберет настройки и начнёт игру.</p>`;
+    else h=hd+`<h1>Волна</h1><div class="plr">${pl}</div>
+      <div class="lbl">Что угадываем</div>${segc("kind",[["songs","Треки"],["albums","Альбомы"]])}
+      <div class="lbl">Режим</div>${segc("mode",[["rounds","5 раундов"],["endless","Бесконечный"]],{rounds:`Набрать ${s.quota} очков за 5 раундов`,endless:"Играем, пока не кончатся жизни"})}
+      <div class="lbl">Кто загадывает</div>${segc("roles",[["swap","Меняемся"],["random","Случайно"],["host","Я"],["guest","Друг"]],{swap:"Начинаю я, дальше по очереди",random:"Первый ведущий случайный, дальше по очереди",host:"Я всегда загадываю, друг угадывает",guest:"Друг всегда загадывает, я угадываю"},2)}
+      <div class="two">${ui.mode==="endless"?`<label>Жизни<input type="number" min="1" max="20" inputmode="numeric" placeholder="3" value="${ui.lives||""}" oninput="ui.lives=+this.value||0"></label>`:""}<label>Таймер, сек<input type="number" min="5" max="600" inputmode="numeric" placeholder="без таймера" value="${ui.timer||""}" oninput="ui.timer=+this.value||0"></label></div>
+      <div class="acts">${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}<button class="main" id="start" ${s.players.length<2?"disabled":""}>Начать игру</button></div>`}
   else if(s.phase==="clue")h=top+(giver?`${dial(s.target,null,n1(s.target))}<p>Вам выпала зона около ${n1(s.target)} из 10 (зелёная — в точку, оранжевая — почти). Выберите ${word}, который заслуживает такой оценки.</p>
       <input id="q" placeholder="${s.kind==='albums'?'Название альбома или исполнитель':'Название трека или исполнитель'}" oninput="onInput(this.value)"><div id="res">${resHtml()}</div>`
     :`${dial(null,null,"?")}<p>${nm(s.giver)} выбирает трек…</p>`);
@@ -106,10 +124,10 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
     ${!rounds&&s.gained<=0?`<p class="neg">Минус жизнь, осталось ${s.lives}</p>`:""}<button class="main" id="next">${s.over?"Итоги":"Дальше"}</button>`;
   else h=`<h1>${rounds?(s.total>=s.quota?"Квота взята!":"Не хватило"):"Жизни закончились"}</h1><p>${s.total} очков${rounds?` из ${s.quota}`:`, лучшая серия ${s.best}, раундов ${s.history.length}`}</p>
     ${s.history.map(x=>`<div class="hrow"><span>${esc(x.title)}<br><small>${esc(x.artist)}</small></span><span>${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} <b class="${x.gained<0?"neg":""}">${fmt(x.gained)}</b></span></div>`).join("")}
-    <button class="main" id="again">Сыграть ещё</button>`;
+    <button class="main" id="again">Сыграть ещё</button><button class="sec" id="home" style="margin-top:8px">В меню</button>`;
   $.innerHTML=h;bindPlayer();
   if(s.phase==="guess"&&!giver)bindDial();
-  document.querySelectorAll(".opt").forEach(o=>o.onclick=()=>{ui[o.dataset.k]=o.dataset.v;draw()});
+  document.querySelectorAll(".chip[data-k]").forEach(o=>o.onclick=()=>{ui[o.dataset.k]=o.dataset.v;draw()});
     const on=(i,f)=>el(i)&&(el(i).onclick=f);
   on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;
     tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Сыграем в Волну?")):navigator.clipboard.writeText(l)});
@@ -117,12 +135,29 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
   on("res",e=>{const r=e.target.closest("[data-i]");r&&act("clue",{code,clue:ui.res[+r.dataset.i]})});
   on("lock",()=>act("guess",{code,value:ui.val}));
   on("next",()=>act("next",{code}));
-  on("again",()=>act("restart",{code}));tm()}
+  on("again",()=>act("restart",{code}));on("back",menu);on("home",menu);tm()}
 
-async function tick(first){try{const s=first?await api("join",{code}):await api("state?code="+code);ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
+function apply(s){ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
   if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5.5,res:[],round:s.round}}draw()}
-  catch(e){dead=1;clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+async function tick(){try{apply(await api("state?code="+code))}
+  catch(e){clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p><button class="main" id="home">В меню</button>`;el("home").onclick=menu}}
+async function enter(c,create){clearInterval(poll);
+  try{const s=await api("join",{code:c,create});code=c;prev="";ui={...ui,round:-1,res:[]};apply(s);poll=setInterval(tick,1500)}
+  catch(e){ui.menuErr=e.message;menu()}}
+const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",rnd=()=>Array.from({length:5},()=>ALPHA[Math.random()*ALPHA.length|0]).join("");
+function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();
+  $.innerHTML=`<h1>Fast Games</h1><p>Мини-игры для двоих прямо в Telegram</p>
+    <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, на сколько из 10 он тянет</small></div></div>
+    <div class="game soon"><div class="gi">🎲</div><div><b>Coming soon</b><br><small>Новые игры уже на подходе</small></div></div>
+    <div class="lbl">Присоединиться по коду</div>
+    <div class="join"><input id="jc" maxlength="8" placeholder="КОД КОМНАТЫ" autocapitalize="characters" autocomplete="off" value="${esc(ui.jc||"")}"><button class="main" id="jb">Войти</button></div>
+    ${ui.menuErr?`<p class="err">${esc(ui.menuErr)}</p>`:""}`;
+  ui.menuErr="";
+  el("gw").onclick=()=>enter(rnd(),true);
+  const go=()=>{const c=el("jc").value.trim().toUpperCase();ui.jc=c;if(c.length<3){ui.menuErr="Введите код комнаты";return menu()}ui.jc="";enter(c,false)};
+  el("jb").onclick=go;el("jc").onkeydown=e=>e.key==="Enter"&&go()}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
-let poll,dead=0;tick(true).then(()=>{if(!dead)poll=setInterval(()=>tick(),1500)});
+const sp=(tg?.initDataUnsafe?.start_param||qs.get("room")||"").toUpperCase();
+sp?enter(sp,false):menu();
 </script></body></html>
