@@ -60,6 +60,13 @@ input[type=range]{flex:1;width:auto;margin:0;padding:0;background:none;accent-co
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.stat{background:var(--panel);border-radius:12px;padding:10px 4px;text-align:center}
 .stat b{display:block;font:700 22px Unbounded,Manrope}.stat small{font-size:12px}
 .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px}
+.theme{background:var(--panel);border:1px solid #3a4080;border-radius:16px;padding:12px 16px;margin:4px 0 10px}
+.theme small{text-transform:uppercase;letter-spacing:.06em;font-size:11px}.theme b{display:block;font:700 17px/1.3 Unbounded,Manrope;margin-top:4px}
+.dots{display:flex;gap:6px;margin:6px 0 2px}.dots i{width:22px;height:5px;border-radius:3px;background:#2d3363}.dots i.on{background:var(--teal)}
+.att{background:var(--panel);border-radius:12px;padding:10px 12px;margin:8px 0}.att>small{display:block;margin-bottom:4px}
+.att .row{background:#1c2045;margin:6px 0}.mrow{font-size:14px;margin:4px 0;word-break:break-word}
+.mcs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mc{padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;background:#2d3363;color:var(--dim)}.mc.ok{background:var(--teal);color:#06302e}
+.mm{color:var(--amber)}
 </style></head><body><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();try{tg?.setHeaderColor("#171a38");tg?.setBackgroundColor("#171a38")}catch(e){}
 const qs=new URLSearchParams(location.search),el=i=>document.getElementById(i),$=el("app");
@@ -134,8 +141,8 @@ const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAt
 
 const segc=(k,o,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>`;
 const FD=[["easy","Лёгкая"],["normal","Нормальная"],["hard","Сложная"]];
-function faq(){if(el("sheet"))return;const d=document.createElement("div");d.id="sheet";d.className="sheet";
-  d.innerHTML=`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
+const GENRES=["Поп","Рэп / хип-хоп","R&B / соул","Электроника","Рок / альтернатива","Джаз / блюз","Классика / саундтреки","Фолк / кантри","Латино / мировая / регги"];
+const FAQW=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
   <h3>Суть</h3><p>Ведущему выпадает скрытая зона на шкале. Он выбирает трек или альбом, который в неё попадает. Друг слушает превью (кнопка ▶) и ставит стрелку. Попытка одна.</p>
   <h3>Очки</h3><p>Зелёная зона: +250. Оранжевая (почти): +175. Мимо: 0.</p>
   <h3>Режимы</h3><p><b>5 раундов</b>: набрать ${S?S.quota:1000} очков за 5 раундов.</p><p><b>Бесконечный</b>: каждый промах отнимает жизнь, играем пока они не кончатся. Зоны на шкале с каждым раундом сужаются.</p>
@@ -147,11 +154,24 @@ function faq(){if(el("sheet"))return;const d=document.createElement("div");d.id=
   <div class="scl">${SCALES.map(([i,l,r])=>`<span>${l} ↔ ${r}</span>`).join("")}</div>
   <h3>Жизни</h3><p>Только в бесконечном режиме: сколько промахов можно допустить.</p>
   <h3>Таймер</h3><p>Ограничивает время на выбор оценки. Не успел: это промах (0 очков и минус жизнь в бесконечном режиме).</p></div>`;
+const FAQM=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
+  <h3>Суть</h3><p>Сверху появляется тема. Оба тайно выбирают трек, который под неё подходит, затем выборы раскрываются. Цель: совпасть с другом.</p>
+  <h3>Что считается совпадением</h3><p><b>Жанр</b>: крупная группа (поп, рэп, рок и так далее), определяется автоматически по данным iTunes и Deezer. <b>Десятилетие</b> выхода трека. <b>Тот же трек</b>. На карточках видно, какие жанр и десятилетие определились.</p>
+  <div class="scl">${GENRES.map(x=>`<span>${x}</span>`).join("")}</div>
+  <h3>Попытки</h3><p>В раунде до 3 попыток. Если совпало не всё, можно выбрать новый трек, глядя на выбор друга. Свои прошлые треки в раунде повторять нельзя.</p>
+  <h3>Очки</h3><p>Каждый критерий засчитывается один раз за раунд, чем раньше попытка, тем больше очков.</p>
+  <p>Жанр: 150 / 100 / 60<br>Десятилетие: 60 / 40 / 25<br>Тот же трек: +100 на любой попытке</p>
+  <h3>Риск</h3><p>Если что-то уже совпало, можно продолжить ради большего, но каждое продолжение отнимает 25% очков раунда. Продолжить можно только если согласны оба, а завершить раунд может любой. Если не совпало ничего, терять нечего, идём дальше.</p>
+  <h3>Режимы</h3><p><b>5 раундов</b>: набрать 500 очков. <b>Бесконечный</b>: раунд без единого очка отнимает жизнь, играем пока они не кончатся.</p>
+  <h3>Темы</h3><p>Можно выбрать одну или несколько групп. Тема не повторяется, пока не кончатся все выбранные.</p>
+  <h3>Таймер</h3><p>Ограничивает время на выбор трека в каждой попытке. Не успел: попытка без трека.</p></div>`;
+function faq(){if(el("sheet"))return;const d=document.createElement("div");d.id="sheet";d.className="sheet";
+  d.innerHTML=S&&S.game==="match"?FAQM():FAQW();
   d.onclick=e=>{if(e.target===d||e.target.id==="shx")d.remove()};document.body.appendChild(d)}
 const faqB=`<button class="faqb" id="faq">?</button>`;
 
-let T;const onInput=v=>{clearTimeout(T);T=setTimeout(async()=>{
-  ui.res=v.trim().length<2?[]:await api("search?kind="+S.kind+"&q="+encodeURIComponent(v)).catch(e=>(ui.err=e.message,[]));el("res").innerHTML=ui.res.length||!ui.err?resHtml():`<p class="err">${esc(ui.err)}</p>`;ui.err=""},350)};
+let T;const onInput=v=>{ui.q=v;clearTimeout(T);T=setTimeout(async()=>{
+  ui.res=v.trim().length<2?[]:await api("search?kind="+(S.kind||"songs")+"&q="+encodeURIComponent(v)).catch(e=>(ui.err=e.message,[]));el("res").innerHTML=ui.res.length||!ui.err?resHtml():`<p class="err">${esc(ui.err)}</p>`;ui.err=""},350)};
 
 function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,rounds=s.mode==="rounds";
   const nm=id=>esc(s.players.find(p=>p.id===id)?.name||""),word=s.kind==="albums"?"альбом":"трек";
@@ -208,13 +228,83 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
     if(ui.fx!==s.round){ui.fx=s.round;setTimeout(()=>sfx(s.guess==null||s.gained<=0?"miss":s.gained>=250?"exact":"near"),950)}}
   tm()}
 
+const CPN={genre:"жанр",decade:"десятилетие",track:"трек"};
+const decL=d=>d?d+"-е":"год ?",mmeta=c=>`${esc(c.gl||"жанр ?")} · ${decL(c.dec)}`;
+const mlink=c=>c.url?esc(c.url):"https://music.youtube.com/watch?v="+esc(c.id);
+const mcard=(c,who)=>c?`<a class="row" href="${mlink(c)}" target="_blank"><img src="${esc(c.thumb)}"><div style="min-width:0"><small>${who}</small><br><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small><br><small class="mm">${mmeta(c)}</small></div></a>`
+  :`<div class="row"><div><small>${who}</small><br><b>Не успел выбрать</b></div></div>`;
+const mrow=(c,who)=>`<div class="mrow"><b>${who}</b> ${c?`${esc(c.title)} <small>· ${esc(c.artist)} · ${mmeta(c)}</small>`:"<small>не выбрал</small>"}</div>`;
+const hitChips=a=>["genre","decade","track"].map(k=>`<span class="mc ${a.hit[k]?"ok":""}">${a.hit[k]?"✓":"✗"} ${CPN[k]}${a.gains[k]?` +${a.gains[k]}`:""}</span>`).join("");
+function drawM(){const s=S,host=s.players[0].id===s.me,rounds=s.mode==="rounds",mi=s.players.findIndex(p=>p.id===s.me);
+  const who=i=>i===mi?"Вы":esc(s.players[i].name),fr=1-mi;
+  const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span>${faqB}</div>`;
+  const theme=`<div class="theme"><small>Тема</small><b>${esc(s.theme)}</b><div class="dots">${Array.from({length:s.att},(_,i)=>`<i class="${i<s.attempt?"on":""}"></i>`).join("")}</div></div>`;
+  const pair=a=>[0,1].map(i=>mcard(a.picks[i],who(i))).join("");
+  const full=a=>`<div class="att"><small>Попытка ${a.n}${a.pen?` · −${a.pen} за продолжение`:""}</small>${pair(a)}<div class="mcs">${hitChips(a)}</div></div>`;
+  const compact=a=>`<div class="att"><small>Попытка ${a.n}${a.gained?` · +${a.gained}`:""}</small>${[0,1].map(i=>mrow(a.picks[i],who(i))).join("")}<div class="mcs">${hitChips(a)}</div></div>`;
+  const la=s.attempts[s.attempts.length-1];
+  let h;
+  if(s.phase==="lobby"){
+    const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
+    const hd=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span>${faqB}</div>`;
+    if(!ui.mgroups)ui.mgroups=s.groups.map(g=>g.id);
+    if(!host)h=hd+`<h1>Совпадение</h1><div class="plr">${pl}</div><p>Ждём, пока ${esc(s.players[0].name)} выберет настройки и начнёт игру.</p>`;
+    else h=hd+`<h1>Совпадение</h1><div class="plr">${pl}</div>
+      <div class="lbl">Режим</div>${segc("mode",[["rounds","5 раундов"],["endless","Бесконечный"]])}
+      ${ui.mode==="endless"?`<div class="two"><label>Жизни<input type="number" min="1" max="20" inputmode="numeric" placeholder="3" value="${ui.lives||""}" oninput="ui.lives=+this.value||0"></label></div>`:""}
+      <div class="lbl">Темы <span class="lnk" id="allmg">${ui.mgroups.length===s.groups.length?"сбросить":"выбрать все"}</span></div>
+      <div class="chips2">${s.groups.map(g=>`<button class="chip ${ui.mgroups.includes(g.id)?"on":""}" data-mg="${g.id}">${esc(g.name)}</button>`).join("")}</div>
+      <div class="lbl">Таймер на выбор трека</div>${segc("timerOn",[["0","Выкл"],["1","Вкл"]])}
+      ${ui.timerOn==="1"?`<div class="tmr"><input type="range" min="30" max="180" step="5" value="${ui.timer}" oninput="ui.timer=+this.value;el('tv').textContent=this.value+' с'"><b id="tv">${ui.timer} с</b></div>`:""}
+      <div class="acts">${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}<button class="main" id="start" ${s.players.length<2?"disabled":""}>Начать игру</button></div>`}
+  else if(s.phase==="pick"){
+    const my=s.my_pick,fp=s.picked.some(id=>id!==s.me),can=!my||ui.repick;
+    h=top+theme+s.attempts.map(compact).join("")+(can?`<input id="q" placeholder="Название трека или исполнитель" value="${esc(ui.q||"")}" oninput="onInput(this.value)" autocomplete="off"><div id="res">${resHtml()}</div>${my?`<button class="sec" id="keep" style="margin-top:8px">Оставить прошлый выбор</button>`:""}`
+      :`${mcard(my,"Ваш выбор")}<p>${fp?"Друг уже выбрал, ждём раскрытия…":"Ждём друга…"}</p><button class="sec" id="repick">Выбрать другой</button>`)}
+  else if(s.phase==="reveal"){
+    const mv=s.votes[s.me],fv=s.votes[s.players[fr].id];
+    h=top+theme+s.attempts.slice(0,-1).map(compact).join("")+full(la)+`<p>Очки раунда: <b style="color:var(--amber)">${s.rpts}</b></p>`+(s.rpts>0
+      ?`<button class="main" id="vgo" ${mv==="go"?"disabled":""}>${mv==="go"?"Ждём друга…":`Продолжить (−${s.cost})`}</button><button class="sec" id="vend" style="margin-top:8px">Завершить раунд</button>${fv==="go"&&mv!=="go"?`<p>Друг хочет продолжить.</p>`:""}`
+      :`<button class="main" id="vgo">Следующая попытка</button>`)}
+  else if(s.phase==="summary"){
+    h=top+theme+`<div class="pts">${s.rpts>0?"+"+s.rpts:"0"} очков за раунд</div>`+(!rounds&&s.rpts<=0?`<p class="neg">Минус жизнь, осталось ${s.lives}</p>`:"")+s.attempts.map(full).join("")+`<button class="main" id="next">${s.over?"Итоги":"Дальше"}</button>`}
+  else{const H=s.history,col2=g=>g>=150?"var(--teal)":g>0?"var(--amber)":"var(--rose)";
+    h=`<h1>${rounds?(s.total>=s.quota?"Вы на одной волне!":"Пока не на одной волне"):"Жизни закончились"}</h1>
+    <div class="bigp">${s.total}${rounds?` <span style="font:600 15px Manrope;color:var(--dim)">из ${s.quota}</span>`:""}</div>
+    ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<p>Раундов сыграно: <b>${H.length}</b></p>`}
+    ${H.map(x=>`<div class="hrow"><span class="dot" style="background:${col2(x.rpts)}"></span><span style="flex:1;min-width:0">${esc(x.theme)}<br><small>${["genre","decade","track"].filter(k=>x.got[k]).map(k=>CPN[k]).join(", ")||"ничего не совпало"}</small></span><b>${fmt(x.rpts)}</b></div>`).join("")}
+    <button class="main" id="again">Реванш</button><button class="sec" id="home" style="margin-top:8px">В меню</button>`}
+  const hadq=document.activeElement&&document.activeElement.id==="q";
+  $.innerHTML=h+foot();bindSnd();
+  if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}
+  document.querySelectorAll(".chip[data-k]").forEach(o=>o.onclick=()=>{ui[o.dataset.k]=o.dataset.v;drawM()});
+  document.querySelectorAll(".chip[data-mg]").forEach(o=>o.onclick=()=>{const i=o.dataset.mg,a=ui.mgroups;ui.mgroups=a.includes(i)?(a.length>1?a.filter(x=>x!==i):a):[...a,i];drawM()});
+  const on=(i,f)=>el(i)&&(el(i).onclick=f);
+  on("faq",faq);on("back",menu);on("home",menu);
+  on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;
+    tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Сыграем в Совпадение?")):navigator.clipboard.writeText(l)});
+  on("allmg",()=>{const all=s.groups.map(g=>g.id);ui.mgroups=ui.mgroups.length===all.length?[all[0]]:all;drawM()});
+  on("start",()=>act("start",{code,mode:ui.mode,lives:ui.lives||3,timer:ui.timerOn==="1"?ui.timer:0,groups:ui.mgroups}));
+  on("res",e=>{const r=e.target.closest("[data-i]");if(!r)return;const clue=ui.res[+r.dataset.i];ui.pend={key:s.round+"-"+s.attempt,clue,t:Date.now()};
+    api("m/pick",{code,clue}).then(()=>{ui.res=[];ui.q="";ui.repick=false;prev="";tick()}).catch(e=>alert(e.message))});
+  on("repick",()=>{ui.repick=true;drawM()});on("keep",()=>{ui.repick=false;ui.res=[];ui.q="";drawM()});
+  on("vgo",()=>act("m/vote",{code,choice:"go"}));on("vend",()=>act("m/vote",{code,choice:"end"}));
+  on("next",()=>act("next",{code}));on("again",()=>act("restart",{code}));
+  if((s.phase==="reveal"||s.phase==="summary")&&la){const k=s.round+"-"+la.n;
+    if(ui.fxm!==k){ui.fxm=k;setTimeout(()=>sfx(la.gained>=100?"exact":la.gained>0?"near":"miss"),350)}}
+  if(s.phase==="finished")ui.fxm=null;
+  tm()}
+
 function apply(s){ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
-  if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5.5,res:[],round:s.round,fx:-1}}draw()}
+  if(s.game==="match"&&s.phase==="pick"&&!s.my_pick&&ui.pend&&ui.pend.key===s.round+"-"+s.attempt&&Date.now()-ui.pend.t>3000){ui.pend.t=Date.now();api("m/pick",{code,clue:ui.pend.clue}).catch(()=>{})}  // оба выбрали одновременно и один выбор потерялся
+  if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5.5,res:[],round:s.round,fx:-1}}
+  if(s.game==="match"){const ak=s.round+"-"+s.attempt;if(ui.ak!==ak){ui.ak=ak;ui.res=[];ui.q="";ui.repick=false}}
+  (s.game==="match"?drawM:draw)()}
 async function tick(){try{apply(await api("state?code="+code));fails=0;unnote()}
   catch(e){if(++fails<4&&!/Комната/.test(e.message)){note("Связь потеряна, переподключаемся…");return}
     clearInterval(poll);unnote();$.innerHTML=`<p class="err">${esc(e.message)}</p><button class="main" id="home">В меню</button>`;el("home").onclick=menu}}
-async function enter(c,create){clearInterval(poll);const w=setTimeout(()=>note("Сервер просыпается, это может занять до минуты…"),4000);
-  try{const s=await api("join",{code:c,create},1);code=c;prev="";fails=0;ui={...ui,round:-1,res:[],fx:-1};apply(s);poll=setInterval(tick,1500)}
+async function enter(c,create,game){clearInterval(poll);const w=setTimeout(()=>note("Сервер просыпается, это может занять до минуты…"),4000);
+  try{const s=await api("join",{code:c,create,game},1);code=c;prev="";fails=0;ui={...ui,round:-1,res:[],fx:-1,fxm:null,pend:null,ak:null,q:""};apply(s);poll=setInterval(tick,1500)}
   catch(e){ui.menuErr=e.message;menu()}finally{clearTimeout(w);unnote()}}
 const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",rnd=()=>Array.from({length:5},()=>ALPHA[Math.random()*ALPHA.length|0]).join("");
 function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();
@@ -230,9 +320,9 @@ function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();
   el("jb").onclick=go;el("jc").onkeydown=e=>e.key==="Enter"&&go()}
 function music(){$.innerHTML=`<div class="top"><button class="back" id="back">‹ Меню</button></div><h1>Музыка</h1><p>Играем с треками и альбомами друга</p>
     <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, где он на шкале</small></div></div>
-    <div class="game soon"><div class="gi">🎧</div><div><b>Угадай по фрагменту</b><br><small>Слушаешь превью и угадываешь трек · скоро</small></div></div>
-    <div class="game soon"><div class="gi">🤝</div><div><b>Совпадение</b><br><small>Тема на двоих, у каждого свой трек · скоро</small></div></div>${foot()}`;
-  bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true)}
+    <div class="game" id="gm2"><div class="gi">🤝</div><div><b>Совпадение</b><br><small>Тема на двоих: выбираем треки и сближаемся</small></div></div>
+    <div class="game soon"><div class="gi">🎧</div><div><b>Угадай по фрагменту</b><br><small>Слушаешь превью и угадываешь трек · скоро</small></div></div>${foot()}`;
+  bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true,"wave");el("gm2").onclick=()=>enter(rnd(),true,"match")}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
 const sp=(tg?.initDataUnsafe?.start_param||qs.get("room")||"").toUpperCase();
