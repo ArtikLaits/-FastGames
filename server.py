@@ -50,7 +50,10 @@ def load(code):
     if resp.is_error:
         raise HTTPException(502, "База недоступна")
     rows = resp.json()
-    return {**blank(code), **rows[0]["data"]} if rows else None
+    if not rows:
+        return None
+    d = rows[0]["data"]
+    return {**(mblank if d.get("game") == "match" else blank)(code), **d}
 
 
 _clean = 0
@@ -93,7 +96,7 @@ def auth(init: str) -> dict:
 
 
 def blank(code):
-    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", diff="normal", green=GREEN, orange=ORANGE, scales=["classic"], scale="", phase="lobby", round=0, giver=None,
+    return dict(code=code, game="wave", players=[], mode="rounds", roles="swap", kind="songs", diff="normal", green=GREEN, orange=ORANGE, scales=["classic"], scale="", phase="lobby", round=0, giver=None,
                 target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
                 first=0, timer=0, deadline=None, lives=0, lives_max=0)
 
@@ -123,6 +126,10 @@ def room_for(code, uid):
 
 
 def view(r, uid):
+    return mview(r, uid) if r.get("game") == "match" else wview(r, uid)
+
+
+def wview(r, uid):
     keys = ("code", "players", "mode", "roles", "kind", "scale", "scales", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
@@ -148,6 +155,8 @@ def finish(r, g):
 
 def expire(r) -> bool:
     """Проверка таймера: вызывается при каждом опросе состояния и при ходах."""
+    if r.get("game") == "match":
+        return m_expire(r)
     if r["deadline"] and r["phase"] == "guess" and time.time() > r["deadline"] + GRACE:
         finish(r, None)
         save(r)
@@ -163,12 +172,14 @@ class StartIn(Code):
     kind: str = "songs"
     diff: str = "normal"
     scales: list[str] = ["classic"]
-    roles: str
+    roles: str = "swap"
+    groups: list[str] = []  # «Совпадение»: выбранные группы тем
     timer: int = 0
     lives: int = 3
 
 class JoinIn(Code):
     create: bool = False
+    game: str = "wave"  # какую игру создаём, если комнаты ещё нет
 
 class ClueIn(Code):
     clue: dict
@@ -184,7 +195,7 @@ def join(b: JoinIn, x_init: str = Header("")):
     if not r:
         if not b.create:
             raise HTTPException(404, "Комната с таким кодом не найдена")
-        r = blank(code)
+        r = mblank(code) if b.game == "match" else blank(code)
         cleanup()
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
@@ -218,6 +229,10 @@ def start(b: StartIn, x_init: str = Header("")):
     r = room_for(b.code, u["id"])
     if r["players"][0]["id"] != u["id"] or len(r["players"]) < 2 or r["phase"] != "lobby":
         raise HTTPException(400, "Начать может создатель комнаты, когда зашёл друг")
+    if r.get("game") == "match":
+        m_start(b, r)
+        save(r)
+        return view(r, u["id"])
     r["mode"] = "endless" if b.mode == "endless" else "rounds"
     r["roles"] = b.roles if b.roles in ("swap", "host", "guest", "random") else "swap"
     r["kind"] = "albums" if b.kind == "albums" else "songs"
@@ -262,6 +277,14 @@ def guess(b: GuessIn, x_init: str = Header("")):
 def nxt(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
+    if r.get("game") == "match":
+        if r["phase"] == "summary":
+            if r["over"]:
+                r["phase"] = "finished"
+            else:
+                m_new_round(r)
+            save(r)
+        return view(r, u["id"])
     if r["phase"] == "reveal":
         if r["over"]:
             r["phase"] = "finished"
@@ -275,7 +298,13 @@ def nxt(b: Code, x_init: str = Header("")):
 def restart(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
-    if r["phase"] == "finished":  # реванш: те же игроки и настройки, новая партия сразу
+    if r["phase"] == "finished" and r.get("game") == "match":
+        keep = {k: r[k] for k in ("players", "mode", "timer", "groups", "lives_max")}
+        r.update(mblank(r["code"]), **keep)
+        r["lives"] = r["lives_max"]
+        m_new_round(r)
+        save(r)
+    elif r["phase"] == "finished":  # реванш: те же игроки и настройки, новая партия сразу
         keep = {k: r[k] for k in ("players", "mode", "roles", "kind", "diff", "timer", "scales", "lives_max")}
         r.update(blank(r["code"]), **keep)
         r["lives"] = r["lives_max"]
@@ -410,7 +439,7 @@ def find_previews(c):
 def preview(code: str, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(code, u["id"])
-    c = r["clue"]
+    c = r.get("clue")
     if not c or r["phase"] not in ("guess", "reveal"):
         raise HTTPException(400, "Трек ещё не выбран")
     key = (c.get("kind"), c.get("id"))
@@ -420,6 +449,251 @@ def preview(code: str, x_init: str = Header("")):
             PV.clear()
         hit = PV[key] = (time.time(), find_previews(c))
     return hit[1]
+
+
+# ---------- «Совпадение» ----------
+M_QUOTA, M_ATT, M_RISK = 500, 3, 0.25  # квота очков, попыток в раунде, штраф за продолжение (доля очков раунда)
+M_GENRE, M_DECADE, M_TRACK = (150, 100, 60), (60, 40, 25), 100  # очки по номеру попытки, трек даёт фиксированный бонус
+THEMES = json.load(open(os.path.join(os.path.dirname(__file__), "themes.json"), encoding="utf-8"))  # [{id, name, themes}]
+ALL_THEMES = [(g["id"], t) for g in THEMES for t in g["themes"]]
+GENRES = (  # (id, подпись, ключевые слова); порядок важен: побеждает первое совпадение
+    ("rap", "Рэп / хип-хоп", ("rap", "hip hop", "hip-hop", "hiphop", "trap", "drill", "рэп", "хип")),
+    ("rnb", "R&B / соул", ("r&b", "rnb", "soul", "funk", "соул", "фанк", "ритм")),
+    ("electro", "Электроника", ("electro", "dance", "house", "techno", "trance", "edm", "dubstep", "drum", "ambient", "synth", "club", "электрон", "танц", "хаус", "техно")),
+    ("rock", "Рок / альтернатива", ("rock", "metal", "punk", "grunge", "alternative", "indie", "emo", "hardcore", "рок", "метал", "панк", "альтернат", "инди")),
+    ("jazz", "Джаз / блюз", ("jazz", "blues", "swing", "bossa", "джаз", "блюз")),
+    ("classic", "Классика / саундтреки", ("classic", "opera", "orchestra", "soundtrack", "score", "film", "games", "musical", "саундтрек", "классик", "опер", "кино")),
+    ("folk", "Фолк / кантри", ("country", "folk", "bluegrass", "singer", "кантри", "фолк", "шансон")),
+    ("world", "Латино / мировая / регги", ("latin", "reggae", "reggaeton", "salsa", "bachata", "african", "asian", "indian", "brazil", "arab", "jewish", "world", "ska", "dancehall", "латин", "регги", "мирова")),
+    ("pop", "Поп", ("pop", "поп")),
+)
+META = {}  # кеш (id трека) -> жанр и десятилетие
+
+
+def mblank(code):
+    return dict(code=code, game="match", players=[], mode="rounds", groups=[], timer=0, deadline=None, lives=0, lives_max=0, phase="lobby",
+                round=0, attempt=1, theme="", used=[], picks={}, attempts=[], got={}, rpts=0, votes={}, pen_now=0, total=0, history=[], over=False)
+
+
+def genre_group(raw):
+    low = (raw or "").lower()
+    for gid, label, words in GENRES:
+        if any(w in low for w in words):
+            return gid, label
+    return None, ""
+
+
+def _year(x):
+    m = re.match(r"(\d{4})", x or "")
+    return int(m.group(1)) if m else None
+
+
+def dz_meta(tid):
+    t = _get(f"https://api.deezer.com/track/{tid}")
+    year, genre, alb = _year(t.get("release_date")), "", (t.get("album") or {}).get("id")
+    if alb:
+        a = _get(f"https://api.deezer.com/album/{alb}")
+        gs = (a.get("genres") or {}).get("data") or []
+        genre = gs[0].get("name", "") if gs else ""
+        year = year or _year(a.get("release_date"))
+    return genre, year
+
+
+def dz_search_meta(c):
+    art, title = c.get("artist", ""), c.get("title", "")
+    for q in (f'artist:"{art}" track:"{title}"', f"{art} {title}"):
+        res = _get("https://api.deezer.com/search", q=q, limit=1).get("data", [])
+        if res:
+            return dz_meta(res[0]["id"])
+    return "", None
+
+
+def it_meta(c):
+    m = re.search(r"apple\.com/([a-z]{2})/", c.get("url", ""))
+    country = m.group(1).upper() if m else "US"
+    if c.get("id", "").isdigit():
+        res = _get("https://itunes.apple.com/lookup", id=c["id"], country=country).get("results", [])
+    else:
+        res = _get("https://itunes.apple.com/search", term=f'{c.get("artist", "")} {c.get("title", "")}', media="music", entity="song", limit=1, country=country).get("results", [])
+    return (res[0].get("primaryGenreName", ""), _year(res[0].get("releaseDate"))) if res else ("", None)
+
+
+def track_meta(c):
+    """Крупная группа жанра и десятилетие выхода. Источники: Deezer и iTunes, у YouTube Music своих данных нет."""
+    cid = c.get("id", "")
+    if cid in META:
+        return META[cid]
+    if cid.startswith("dz"):
+        steps = (lambda: dz_meta(cid[2:]), lambda: it_meta(c))
+    elif cid.isdigit():
+        steps = (lambda: it_meta(c), lambda: dz_search_meta(c))
+    else:
+        steps = (lambda: dz_search_meta(c), lambda: it_meta(c))
+    genre, year = "", None
+    for f in steps:
+        try:
+            g, y = f()
+        except Exception as e:
+            print(f"META FAIL {type(e).__name__}: {str(e)[:150]}", flush=True)
+            continue
+        genre, year = genre or g, year or y
+        if genre and year:
+            break
+    gid, label = genre_group(genre)
+    out = dict(genre=gid, gl=label, dec=year // 10 * 10 if year else None)
+    if gid or year:  # пустой результат не кешируем: возможно, просто моргнула сеть
+        if len(META) > 2000:
+            META.clear()
+        META[cid] = out
+    return out
+
+
+def tkey(c):
+    return (re.sub(r"\W+", "", c["title"].lower()), re.sub(r"\W+", "", c["artist"].lower()))
+
+
+def same_track(a, b):
+    return bool(a["id"] and a["id"] == b["id"]) or tkey(a) == tkey(b)
+
+
+def m_theme(r):
+    fresh = [i for i, (g, _) in enumerate(ALL_THEMES) if g in r["groups"] and i not in r["used"]]
+    if not fresh:  # темы выбранных групп закончились, начинаем заново
+        r["used"] = []
+        fresh = [i for i, (g, _) in enumerate(ALL_THEMES) if g in r["groups"]]
+    i = random.choice(fresh)
+    r["used"].append(i)
+    return ALL_THEMES[i][1]
+
+
+def m_new_round(r):
+    r["round"] += 1
+    r.update(theme=m_theme(r), attempt=1, picks={}, attempts=[], got={}, rpts=0, votes={}, pen_now=0, over=False, phase="pick")
+    arm(r)
+
+
+def m_start(b, r):
+    ids = [g["id"] for g in THEMES]
+    r["mode"] = "endless" if b.mode == "endless" else "rounds"
+    r["groups"] = [x for x in dict.fromkeys(b.groups) if x in ids] or ids
+    r["timer"] = 0 if b.timer <= 0 else max(5, min(600, b.timer))
+    r["lives_max"] = r["lives"] = max(1, min(20, b.lives))
+    m_new_round(r)
+
+
+def m_resolve(r):
+    """Сравнивает выборы текущей попытки и начисляет очки. Каждый критерий засчитывается один раз за раунд."""
+    a, b = [r["picks"].get(p["id"]) for p in r["players"]]
+    n = r["attempt"]
+    hit = dict(genre=False, decade=False, track=False)
+    if a and b:
+        hit["track"] = same_track(a, b)
+        hit["genre"] = hit["track"] or bool(a["genre"] and a["genre"] == b["genre"])
+        hit["decade"] = hit["track"] or bool(a["dec"] and a["dec"] == b["dec"])
+    gains = {}
+    for k, pts in (("genre", M_GENRE[n - 1]), ("decade", M_DECADE[n - 1]), ("track", M_TRACK)):
+        if hit[k] and k not in r["got"]:
+            r["got"][k] = n
+            gains[k] = pts
+    gained = sum(gains.values())
+    r["rpts"] += gained
+    r["attempts"].append(dict(n=n, picks=[a, b], hit=hit, gains=gains, gained=gained, pen=r["pen_now"]))
+    r["pen_now"] = 0
+    r["picks"] = {}
+    if len(r["got"]) == 3 or n >= M_ATT:
+        m_end_round(r)
+    else:
+        r.update(phase="reveal", votes={}, deadline=None)
+
+
+def m_end_round(r):
+    r["total"] += r["rpts"]
+    r["history"].append(dict(theme=r["theme"], rpts=r["rpts"], got=r["got"]))
+    if r["rpts"] <= 0 and r["mode"] == "endless":  # раунд без единого очка стоит жизни
+        r["lives"] -= 1
+    r["over"] = (r["mode"] == "rounds" and r["round"] >= ROUNDS) or (r["mode"] == "endless" and r["lives"] <= 0)
+    r.update(phase="summary", votes={}, deadline=None)
+
+
+def m_advance(r):
+    """Следующая попытка. Если уже есть очки, продолжение стоит M_RISK от очков раунда."""
+    pen = int(r["rpts"] * M_RISK + 0.5) if r["rpts"] > 0 else 0
+    r["rpts"] -= pen
+    r.update(pen_now=pen, attempt=r["attempt"] + 1, picks={}, votes={}, phase="pick")
+    arm(r)
+
+
+def m_expire(r) -> bool:
+    if r["phase"] == "pick" and r["deadline"] and time.time() > r["deadline"] + GRACE:
+        for p in r["players"]:
+            r["picks"].setdefault(p["id"], None)  # не успел выбрать: попытка без трека
+        m_resolve(r)
+        save(r)
+        return True
+    return False
+
+
+def mview(r, uid):
+    keys = ("code", "game", "players", "mode", "phase", "round", "attempt", "theme", "total", "lives", "lives_max",
+            "attempts", "history", "over", "rpts", "got", "votes", "pen_now")
+    v = {k: r[k] for k in keys}
+    v.update(me=uid, link=APP_LINK, quota=M_QUOTA, rounds=ROUNDS, timer=r["timer"], att=M_ATT, cost=int(r["rpts"] * M_RISK + 0.5),
+             left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None,
+             picked=[k for k, x in r["picks"].items() if x], my_pick=r["picks"].get(uid),  # выбор друга скрыт до раскрытия
+             groups=[dict(id=g["id"], name=g["name"]) for g in THEMES] if r["phase"] == "lobby" else [])
+    return v
+
+
+def m_room(code, uid):
+    r = room_for(code, uid)
+    if r.get("game") != "match":
+        raise HTTPException(400, "Эта комната для другой игры")
+    return r
+
+
+class PickIn(Code):
+    clue: dict
+
+
+class VoteIn(Code):
+    choice: str
+
+
+@app.post("/api/m/pick")
+def m_pick(b: PickIn, x_init: str = Header("")):
+    u = auth(x_init)
+    c = {k: str(b.clue.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "url")}
+    if not c["title"]:
+        raise HTTPException(400, "Выберите трек из результатов поиска")
+    c.update(track_meta(c))  # сетевые запросы делаем до чтения комнаты, чтобы не держать устаревшее состояние
+    r = m_room(b.code, u["id"])
+    if m_expire(r):
+        raise HTTPException(400, "Время вышло")
+    if r["phase"] != "pick":
+        raise HTTPException(400, "Сейчас нельзя выбирать")
+    mi = [p["id"] for p in r["players"]].index(u["id"])
+    if any(a["picks"][mi] and tkey(a["picks"][mi]) == tkey(c) for a in r["attempts"]):
+        raise HTTPException(400, "Этот трек вы уже выбирали в этом раунде")
+    r["picks"][u["id"]] = c
+    if all(r["picks"].get(p["id"]) for p in r["players"]):
+        m_resolve(r)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/m/vote")
+def m_vote(b: VoteIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = m_room(b.code, u["id"])
+    if r["phase"] != "reveal":
+        raise HTTPException(400, "Сейчас нечего решать")
+    r["votes"][u["id"]] = b.choice if b.choice in ("go", "end") and r["rpts"] > 0 else "go"
+    if "end" in r["votes"].values():  # завершить раунд может любой
+        m_end_round(r)
+    elif r["rpts"] <= 0 or len(r["votes"]) == 2:  # без очков идём дальше без риска, иначе нужно согласие обоих
+        m_advance(r)
+    save(r)
+    return view(r, u["id"])
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
