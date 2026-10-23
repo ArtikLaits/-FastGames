@@ -8,7 +8,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Manrope,system-ui,sans-serif}
 #app{max-width:480px;margin:auto;padding:16px 16px 32px}
 h1,.pts{font-family:Unbounded,Manrope,sans-serif}h1{font-size:26px}
-.top{display:flex;justify-content:space-between;color:var(--dim);margin-bottom:12px}.top b{color:var(--amber)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;color:var(--dim);margin-bottom:12px}.top span{white-space:nowrap}.top b{color:var(--amber)}
 svg{width:100%;display:block;touch-action:none;margin-bottom:8px;user-select:none;-webkit-user-select:none}
 p{color:var(--dim)}.pts{font-size:24px;color:var(--amber);margin:8px 0}.neg{color:var(--rose)}
 .row{display:flex;gap:12px;align-items:center;background:var(--panel);padding:8px;border-radius:12px;margin:8px 0;color:inherit;text-decoration:none}
@@ -29,7 +29,13 @@ input{width:100%;padding:13px;border:0;border-radius:12px;background:var(--panel
 .lbl{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
 .seg{display:grid;grid-template-columns:repeat(var(--n,2),1fr);gap:6px}
 .seg .chip{padding:10px 4px;font-size:14px;font-weight:600}
-.hint{display:block;margin-top:6px}
+.faqb{flex:none;width:28px;height:28px;border-radius:50%;border:1px solid #3a4080;background:none;color:var(--dim);font:700 14px Manrope;padding:0}
+.sheet{position:fixed;inset:0;background:rgba(10,12,30,.7);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sh{background:var(--panel);width:100%;max-width:480px;max-height:88vh;overflow-y:auto;border-radius:20px 20px 0 0;padding:0 18px 28px}
+.shh{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--panel);padding:16px 0 8px}
+.shh button{background:none;border:0;color:var(--dim);font:700 20px Manrope;padding:0 4px}
+.sh h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:16px 0 4px}.sh p{margin:0 0 4px;color:var(--ink);font-size:14.5px}
+.scl{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font-size:14px}
 .plr{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
 .pch{padding:6px 12px;border-radius:999px;background:var(--panel);font-size:14px}.pch.wait{background:none;border:1px dashed #3a4080;color:var(--dim)}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:14px}
@@ -70,7 +76,7 @@ const api=async(p,b,retry)=>{for(let i=0;;i++){try{
   unnote();return r.json()}
   catch(e){if(retry&&i<5&&e instanceof TypeError){note("Связь с сервером… пробуем ещё раз");await sleep(3000);continue}throw e}}};
 const act=(p,b)=>api(p,b).then(()=>{prev="";tick()}).catch(e=>alert(e.message));
-let S,prev="",fails=0,ui={val:5.5,kind:"songs",res:[],round:-1,mode:"rounds",roles:"swap",timer:60,timerOn:"0",lives:3,scales:["classic"],end:null,fx:-1};
+let S,prev="",fails=0,ui={val:5.5,kind:"songs",res:[],round:-1,mode:"rounds",diff:"normal",roles:"swap",timer:60,timerOn:"0",lives:3,scales:["classic"],end:null,fx:-1};
 const SCALES=[["classic","Слабо","Огонь"],["mood","Грустный","Весёлый"],["energy","Спокойный","Энергичный"],["time","Для утра","Для ночи"],["hard","Нежный","Жёсткий"],["party","Один дома","На тусовке"],["fame","Мейнстрим","Андеграунд"],["old","Олдскул","Свежак"],["cringe","Кринж","База"],["gym","Для сна","Для зала"]];
 const SC=Object.fromEntries(SCALES.map(([i,l,r])=>[i,[l,r]])),isCl=()=>(S?.scale||"classic")==="classic",cen=v=>isCl()?n1(v):"";
 const col=g=>g>=250?"var(--teal)":g>0?"var(--amber)":"var(--rose)";
@@ -126,26 +132,43 @@ au.onended=()=>{if(pv.items&&pv.idx+1<pv.items.length)playAt(pv.idx+1);else{pv.s
 au.ontimeupdate=()=>{const p=el("pbar");if(p&&au.duration)p.style.width=au.currentTime/au.duration*100+"%"};
 const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAttribute("src")};
 
-const segc=(k,o,hint,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>${hint?`<small class="hint">${hint[ui[k]]}</small>`:""}`;
+const segc=(k,o,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>`;
+const FD=[["easy","Лёгкая"],["normal","Нормальная"],["hard","Сложная"]];
+function faq(){if(el("sheet"))return;const d=document.createElement("div");d.id="sheet";d.className="sheet";
+  d.innerHTML=`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
+  <h3>Суть</h3><p>Ведущему выпадает скрытая зона на шкале. Он выбирает трек или альбом, который в неё попадает. Друг слушает превью (кнопка ▶) и ставит стрелку. Попытка одна.</p>
+  <h3>Очки</h3><p>Зелёная зона: +250. Оранжевая (почти): +175. Мимо: 0.</p>
+  <h3>Режимы</h3><p><b>5 раундов</b>: набрать ${S?S.quota:1000} очков за 5 раундов.</p><p><b>Бесконечный</b>: каждый промах отнимает жизнь, играем пока они не кончатся. Зоны на шкале с каждым раундом сужаются.</p>
+  <h3>Что угадываем</h3><p>Треки или альбомы. У альбома превью играет по всем трекам, листать можно стрелками ‹ ›.</p>
+  <h3>Кто загадывает</h3><p><b>Меняемся</b>: первого ведущего выбирает жребий, дальше по очереди. <b>Я</b> или <b>Друг</b>: ведущий всегда один.</p>
+  <h3>Сложность</h3><p><b>5 раундов</b>: чем сложнее, тем уже зоны на шкале (лёгкая / нормальная / сложная).</p>
+  <p><b>Бесконечный</b>: зоны стартуют широкими и каждый раунд сужаются, но не уже минимума, примерно трети от стартовой. Сложность задаёт скорость: к 10-му раунду зелёная зона остаётся около 70% от стартовой на лёгкой, 55% на нормальной и 40% на сложной.</p>
+  <h3>Шкалы</h3><p>Можно выбрать одну или несколько: если несколько, в каждом раунде выпадает случайная, но не одна и та же подряд. «Слабо ↔ Огонь» классическая, с оценкой числом от 1 до 10. На остальных чисел нет, ведущий и друг ориентируются по подписям на концах.</p>
+  <div class="scl">${SCALES.map(([i,l,r])=>`<span>${l} ↔ ${r}</span>`).join("")}</div>
+  <h3>Жизни</h3><p>Только в бесконечном режиме: сколько промахов можно допустить.</p>
+  <h3>Таймер</h3><p>Ограничивает время на выбор оценки. Не успел: это промах (0 очков и минус жизнь в бесконечном режиме).</p></div>`;
+  d.onclick=e=>{if(e.target===d||e.target.id==="shx")d.remove()};document.body.appendChild(d)}
+const faqB=`<button class="faqb" id="faq">?</button>`;
+
 let T;const onInput=v=>{clearTimeout(T);T=setTimeout(async()=>{
   ui.res=v.trim().length<2?[]:await api("search?kind="+S.kind+"&q="+encodeURIComponent(v)).catch(e=>(ui.err=e.message,[]));el("res").innerHTML=ui.res.length||!ui.err?resHtml():`<p class="err">${esc(ui.err)}</p>`;ui.err=""},350)};
 
 function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,rounds=s.mode==="rounds";
   const nm=id=>esc(s.players.find(p=>p.id===id)?.name||""),word=s.kind==="albums"?"альбом":"трек";
-  const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span></div>`;
+  const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span>${faqB}</div>`;
   const cl=(s.scale||"classic")==="classic",sl=SC[s.scale]||SC.classic,scl=`<div class="sc">${esc(sl[0])} ↔ ${esc(sl[1])}</div>`;
   let h;
   if(s.phase==="lobby"){
     const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
-    const hd=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span></div>`;
+    const hd=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span>${faqB}</div>`;
     if(!host)h=hd+`<h1>Волна</h1><div class="plr">${pl}</div><p>Ждём, пока ${nm(s.players[0].id)} выберет настройки и начнёт игру.</p>`;
     else h=hd+`<h1>Волна</h1><div class="plr">${pl}</div>
       <div class="lbl">Что угадываем</div>${segc("kind",[["songs","Треки"],["albums","Альбомы"]])}
-      <div class="lbl">Режим</div>${segc("mode",[["rounds","5 раундов"],["endless","Бесконечный"]],{rounds:`Набрать ${s.quota} очков за 5 раундов`,endless:"Играем, пока не кончатся жизни"})}
-      <div class="lbl">Кто загадывает</div>${segc("roles",[["swap","Меняемся"],["host","Я"],["guest","Друг"]],{swap:"Первый ведущий случайный, дальше по очереди",host:"Я всегда загадываю, друг угадывает",guest:"Друг всегда загадывает, я угадываю"})}
+      <div class="lbl">Режим</div>${segc("mode",[["rounds","5 раундов"],["endless","Бесконечный"]])}
+      <div class="lbl">Сложность</div>${segc("diff",FD)}
+      <div class="lbl">Кто загадывает</div>${segc("roles",[["swap","Меняемся"],["host","Я"],["guest","Друг"]])}
       <div class="lbl">Шкалы <span class="lnk" id="allsc">${ui.scales.length===SCALES.length?"сбросить":"выбрать все"}</span></div>
       <div class="chips2">${SCALES.map(([i,l,r])=>`<button class="chip ${ui.scales.includes(i)?"on":""}" data-sc="${i}">${l} ↔ ${r}</button>`).join("")}</div>
-      <small class="hint">${ui.scales.length>1?"Каждый раунд выпадает случайная из выбранных":"Играем только на этой шкале"}</small>
       ${ui.mode==="endless"?`<div class="two"><label>Жизни<input type="number" min="1" max="20" inputmode="numeric" placeholder="3" value="${ui.lives||""}" oninput="ui.lives=+this.value||0"></label></div>`:""}
       <div class="lbl">Таймер на выбор оценки</div>${segc("timerOn",[["0","Выкл"],["1","Вкл"]])}
       ${ui.timerOn==="1"?`<div class="tmr"><input type="range" min="30" max="180" step="5" value="${ui.timer}" oninput="ui.timer=+this.value;el('tv').textContent=this.value+' с'"><b id="tv">${ui.timer} с</b></div>`:""}
@@ -174,8 +197,9 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
     const on=(i,f)=>el(i)&&(el(i).onclick=f);
   on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;
     tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Сыграем в Волну?")):navigator.clipboard.writeText(l)});
+  on("faq",faq);
   on("allsc",()=>{ui.scales=ui.scales.length===SCALES.length?["classic"]:SCALES.map(x=>x[0]);draw()});
-  on("start",()=>act("start",{code,kind:ui.kind,mode:ui.mode,roles:ui.roles,timer:ui.timerOn==="1"?ui.timer:0,lives:ui.lives||3,scales:ui.scales}));
+  on("start",()=>act("start",{code,kind:ui.kind,mode:ui.mode,diff:ui.diff,roles:ui.roles,timer:ui.timerOn==="1"?ui.timer:0,lives:ui.lives||3,scales:ui.scales}));
   on("res",e=>{const r=e.target.closest("[data-i]");r&&act("clue",{code,clue:ui.res[+r.dataset.i]})});
   on("lock",()=>{sfx("lock");act("guess",{code,value:ui.val})});
   on("next",()=>act("next",{code}));
@@ -195,15 +219,20 @@ async function enter(c,create){clearInterval(poll);const w=setTimeout(()=>note("
 const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",rnd=()=>Array.from({length:5},()=>ALPHA[Math.random()*ALPHA.length|0]).join("");
 function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();
   $.innerHTML=`<h1>Fast Games</h1><p>Мини-игры для двоих прямо в Telegram</p>
-    <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, на сколько из 10 он тянет</small></div></div>
-    <div class="game soon"><div class="gi">🎲</div><div><b>Coming soon</b><br><small>Новые игры уже на подходе</small></div></div>
+    <div class="game" id="gm"><div class="gi">🎵</div><div><b>Музыка</b><br><small>Игры про треки и альбомы</small></div></div>
+    <div class="game soon"><div class="gi">🎲</div><div><b>Coming soon</b><br><small>Новые категории уже на подходе</small></div></div>
     <div class="lbl">Присоединиться по коду</div>
     <div class="join"><input id="jc" maxlength="8" placeholder="КОД КОМНАТЫ" autocapitalize="characters" autocomplete="off" value="${esc(ui.jc||"")}"><button class="main" id="jb">Войти</button></div>
     ${ui.menuErr?`<p class="err">${esc(ui.menuErr)}</p>`:""}${foot()}`;
   ui.menuErr="";bindSnd();
-  el("gw").onclick=()=>enter(rnd(),true);
+  el("gm").onclick=music;
   const go=()=>{const c=el("jc").value.trim().toUpperCase();ui.jc=c;if(c.length<3){ui.menuErr="Введите код комнаты";return menu()}ui.jc="";enter(c,false)};
   el("jb").onclick=go;el("jc").onkeydown=e=>e.key==="Enter"&&go()}
+function music(){$.innerHTML=`<div class="top"><button class="back" id="back">‹ Меню</button></div><h1>Музыка</h1><p>Играем с треками и альбомами друга</p>
+    <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, где он на шкале</small></div></div>
+    <div class="game soon"><div class="gi">🎧</div><div><b>Угадай по фрагменту</b><br><small>Слушаешь превью и угадываешь трек · скоро</small></div></div>
+    <div class="game soon"><div class="gi">🤝</div><div><b>Совпадение</b><br><small>Тема на двоих, у каждого свой трек · скоро</small></div></div>${foot()}`;
+  bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true)}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
 const sp=(tg?.initDataUnsafe?.start_param||qs.get("room")||"").toUpperCase();
