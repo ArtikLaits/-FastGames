@@ -1,4 +1,5 @@
 import hashlib, hmac, json, os, random, re, time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
 from fastapi import FastAPI, Header, HTTPException
@@ -16,6 +17,7 @@ app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
 GREEN, ORANGE = 0.4, 1.2  # полуширина зелёной (250) и оранжевой (175) зон на шкале 1–10
+SCALES = ("classic", "mood", "energy", "time", "hard", "party", "fame", "old", "cringe", "gym")  # id шкал, подписи в index.html
 GRACE = 2  # запас на задержку сети при проверке таймера (сек)
 
 
@@ -25,15 +27,37 @@ def points(d: float) -> int:
 
 
 def load(code):
-    resp = http.get(SB_URL, params={"code": "eq." + code, "select": "data"})
+    try:
+        resp = http.get(SB_URL, params={"code": "eq." + code, "select": "data"})
+    except httpx.HTTPError:
+        raise HTTPException(502, "База недоступна")
     if resp.is_error:
         raise HTTPException(502, "База недоступна")
     rows = resp.json()
     return {**blank(code), **rows[0]["data"]} if rows else None
 
 
+_clean = 0
+
+
+def cleanup():
+    """Раз в час удаляет комнаты старше двух дней, чтобы не копились в бесплатной базе."""
+    global _clean
+    if time.time() - _clean < 3600:
+        return
+    _clean = time.time()
+    try:
+        cut = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        http.delete(SB_URL, params={"created_at": "lt." + cut})
+    except httpx.HTTPError:
+        pass
+
+
 def save(r):
-    resp = http.post(SB_URL, headers={"Prefer": "resolution=merge-duplicates"}, json={"code": r["code"], "data": r})
+    try:
+        resp = http.post(SB_URL, headers={"Prefer": "resolution=merge-duplicates"}, json={"code": r["code"], "data": r})
+    except httpx.HTTPError:
+        raise HTTPException(502, "База недоступна")
     if resp.is_error:
         raise HTTPException(502, "База недоступна")
 
@@ -53,7 +77,7 @@ def auth(init: str) -> dict:
 
 
 def blank(code):
-    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", phase="lobby", round=0, giver=None,
+    return dict(code=code, players=[], mode="rounds", roles="swap", kind="songs", scales=["classic"], scale="", phase="lobby", round=0, giver=None,
                 target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
                 first=0, timer=0, deadline=None, lives=0, lives_max=0)
 
@@ -69,6 +93,8 @@ def new_round(r):
         r["giver"] = ids[(r["first"] + r["round"] - 1) % 2]
     else:
         r["giver"] = ids[0 if r["roles"] == "host" else 1]
+    pool = [x for x in r["scales"] if x != r.get("scale")] or r["scales"]  # одну и ту же шкалу подряд не даём
+    r["scale"] = random.choice(pool)
     r.update(target=round(random.uniform(1 + ORANGE, 10 - ORANGE), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
 
 
@@ -80,7 +106,7 @@ def room_for(code, uid):
 
 
 def view(r, uid):
-    keys = ("code", "players", "mode", "roles", "kind", "phase", "round", "giver", "clue", "guess",
+    keys = ("code", "players", "mode", "roles", "kind", "scale", "scales", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
     v.update(me=uid, link=APP_LINK, green=GREEN, orange=ORANGE, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
@@ -97,7 +123,7 @@ def finish(r, g):
     r.update(guess=g, gained=gained, total=r["total"] + gained, phase="reveal", deadline=None)
     r["streak"] = r["streak"] + 1 if gained > 0 else 0  # «победа» = положительные очки
     r["best"] = max(r["best"], r["streak"])
-    r["history"].append(dict(title=c["title"], artist=c["artist"], target=r["target"], guess=g, gained=gained))
+    r["history"].append(dict(title=c["title"], artist=c["artist"], target=r["target"], guess=g, gained=gained, scale=r["scale"]))
     if gained <= 0 and r["mode"] == "endless":  # промах (или просроченный ход) стоит жизни
         r["lives"] -= 1
     r["over"] = (r["mode"] == "rounds" and r["round"] >= ROUNDS) or (r["mode"] == "endless" and r["lives"] <= 0)
@@ -118,6 +144,7 @@ class Code(BaseModel):
 class StartIn(Code):
     mode: str
     kind: str = "songs"
+    scales: list[str] = ["classic"]
     roles: str
     timer: int = 0
     lives: int = 3
@@ -140,12 +167,23 @@ def join(b: JoinIn, x_init: str = Header("")):
         if not b.create:
             raise HTTPException(404, "Комната с таким кодом не найдена")
         r = blank(code)
+        cleanup()
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
             raise HTTPException(409, "В комнате уже двое")
         r["players"].append(u)
         save(r)
     return view(r, u["id"])
+
+
+@app.get("/api/health")
+def health():
+    """Для пинга по расписанию: не даёт Render заснуть, а Supabase уйти на паузу."""
+    try:
+        db = not http.get(SB_URL, params={"select": "code", "limit": 1}).is_error
+    except httpx.HTTPError:
+        db = False
+    return {"ok": True, "db": db}
 
 
 @app.get("/api/state")
@@ -165,7 +203,8 @@ def start(b: StartIn, x_init: str = Header("")):
     r["mode"] = "endless" if b.mode == "endless" else "rounds"
     r["roles"] = b.roles if b.roles in ("swap", "host", "guest", "random") else "swap"
     r["kind"] = "albums" if b.kind == "albums" else "songs"
-    r["first"] = random.randint(0, 1) if r["roles"] == "random" else 0
+    r["first"] = random.randint(0, 1) if r["roles"] in ("swap", "random") else 0  # в режиме «меняемся» первый ведущий случайный
+    r["scales"] = [x for x in dict.fromkeys(b.scales) if x in SCALES] or ["classic"]
     r["timer"] = 0 if b.timer <= 0 else max(5, min(600, b.timer))
     r["lives_max"] = r["lives"] = max(1, min(20, b.lives))
     new_round(r)
@@ -217,8 +256,12 @@ def nxt(b: Code, x_init: str = Header("")):
 def restart(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
-    if r["phase"] == "finished":
-        r.update(blank(r["code"]), players=r["players"])
+    if r["phase"] == "finished":  # реванш: те же игроки и настройки, новая партия сразу
+        keep = {k: r[k] for k in ("players", "mode", "roles", "kind", "timer", "scales", "lives_max")}
+        r.update(blank(r["code"]), **keep)
+        r["lives"] = r["lives_max"]
+        r["first"] = random.randint(0, 1) if r["roles"] in ("swap", "random") else 0
+        new_round(r)
         save(r)
     return view(r, u["id"])
 
