@@ -15,12 +15,13 @@ yt = YTMusic(language="ru")
 app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
+GREEN, ORANGE = 0.4, 1.2  # полуширина зелёной (250) и оранжевой (175) зон на шкале 1–10
 GRACE = 2  # запас на задержку сети при проверке таймера (сек)
 
 
-def points(d: int) -> int:
-    """Точное попадание 250, ±1 — 175, дальше 0."""
-    return 250 if d == 0 else 175 if d == 1 else 0
+def points(d: float) -> int:
+    """Зелёная зона 250, оранжевая 175, дальше 0."""
+    return 250 if d <= GREEN else 175 if d <= ORANGE else 0
 
 
 def load(code):
@@ -68,7 +69,7 @@ def new_round(r):
         r["giver"] = ids[(r["first"] + r["round"] - 1) % 2]
     else:
         r["giver"] = ids[0 if r["roles"] == "host" else 1]
-    r.update(target=random.randint(1, 10), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
+    r.update(target=round(random.uniform(1 + ORANGE, 10 - ORANGE), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
 
 
 def room_for(code, uid):
@@ -82,7 +83,7 @@ def view(r, uid):
     keys = ("code", "players", "mode", "roles", "kind", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
-    v.update(me=uid, link=APP_LINK, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
+    v.update(me=uid, link=APP_LINK, green=GREEN, orange=ORANGE, quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
              left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None)
     if uid == r["giver"] or r["phase"] in ("reveal", "finished"):
         v["target"] = r["target"]  # оценка скрыта от угадывающего до раскрытия
@@ -125,7 +126,7 @@ class ClueIn(Code):
     clue: dict
 
 class GuessIn(Code):
-    value: int
+    value: float
 
 
 @app.post("/api/join")
@@ -187,7 +188,7 @@ def guess(b: GuessIn, x_init: str = Header("")):
         raise HTTPException(400, "Время вышло")
     if r["phase"] != "guess" or r["giver"] == u["id"]:
         raise HTTPException(400, "Сейчас не ваш ход")
-    finish(r, max(1, min(10, b.value)))
+    finish(r, round(max(1.0, min(10.0, b.value)), 2))
     save(r)
     return view(r, u["id"])
 
