@@ -35,18 +35,24 @@ const fmt=n=>(n>0?"+":"")+n;
 const api=async(p,b)=>{const r=await fetch("/api/"+p,{method:b?"POST":"GET",headers:{"X-Init":init,"Content-Type":"application/json"},body:b&&JSON.stringify(b)});
   if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()};
 const act=(p,b)=>api(p,b).then(()=>{prev="";tick()}).catch(e=>alert(e.message));
-let S,prev="",ui={val:5,kind:"songs",res:[],round:-1,mode:"rounds",roles:"swap",timer:0,lives:3,end:null};
+let S,prev="",ui={val:5.5,kind:"songs",res:[],round:-1,mode:"rounds",roles:"swap",timer:0,lives:3,end:null};
 
-const P=(k,r)=>{const a=Math.PI*(1-k/10);return[100+r*Math.cos(a),100-r*Math.sin(a)]};
-function dialInner(t,g,c){let s="";
-  for(let k=1;k<=10;k++){const[a,b]=P(k-1,90),[d,e]=P(k,90),[f,h]=P(k,46),[i,j]=P(k-1,46),[x,y]=P(k-.5,68),on=k===t||k===g;
-    s+=`<path d="M${a} ${b}A90 90 0 0 1 ${d} ${e}L${f} ${h}A46 46 0 0 0 ${i} ${j}Z" fill="${k===t?"#3fd0c9":k===g?"#ffb84d":`hsl(232 38% ${20+k*2.4}%)`}" stroke="${k===t&&k===g?"#ffb84d":"#171a38"}" stroke-width="${k===t&&k===g?3:1.5}"/>
-    <text x="${x}" y="${y+4}" text-anchor="middle" font-size="12" font-weight="800" fill="${on?"#10223a":"#cfd3ff"}">${k}</text>`}
-  return s+`<text x="100" y="96" text-anchor="middle" font-family="Unbounded" font-size="26" fill="#eef0ff">${c??""}</text>`}
-const dial=(t,g,c)=>`<svg id="dial" viewBox="0 0 200 112">${dialInner(t,g,c)}</svg>`;
+const A=v=>Math.PI*(1-(v-1)/9),Q=(v,r)=>[100+r*Math.cos(A(v)),100-r*Math.sin(A(v))];
+const seg=(a,b,f)=>{a=Math.max(1,a);b=Math.min(10,b);const[p,q]=Q(a,90),[r,s]=Q(b,90),[t,u]=Q(b,46),[x,y]=Q(a,46);
+  return`<path d="M${p} ${q}A90 90 0 0 1 ${r} ${s}L${t} ${u}A46 46 0 0 0 ${x} ${y}Z" fill="${f}"/>`};
+const n1=x=>(+x).toFixed(1);
+function dialInner(t,g,c){const gr=S?.green??.4,or=S?.orange??1.2;
+  let s=`<path d="M32 100A68 68 0 0 1 168 100" fill="none" stroke="#2d3363" stroke-width="44"/>`;
+  if(t!=null)s+=seg(t-or,t+or,"#ffb84d")+seg(t-gr,t+gr,"#3fd0c9");
+  if(g!=null)s+=`<g transform="rotate(${(g-5.5)*20} 100 100)"><polygon points="96,100 104,100 100,12" fill="#eef0ff" stroke="#171a38" stroke-width="1.5" stroke-linejoin="round"/></g>`;
+  return s+`<circle cx="100" cy="100" r="8" fill="#eef0ff" stroke="#171a38" stroke-width="2"/>
+  <text x="32" y="114" text-anchor="middle" font-size="12" font-weight="800" fill="#cfd3ff">1</text>
+  <text x="168" y="114" text-anchor="middle" font-size="12" font-weight="800" fill="#cfd3ff">10</text>
+  <text x="100" y="117" text-anchor="middle" font-family="Unbounded" font-size="12" fill="#eef0ff">${c??""}</text>`}
+const dial=(t,g,c)=>`<svg id="dial" viewBox="0 0 200 120">${dialInner(t,g,c)}</svg>`;
 function bindDial(){const s=el("dial");if(!s)return;
-  const mv=e=>{const r=s.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=r.top+r.height*100/112-e.clientY;
-    let a=Math.atan2(dy,dx);if(a<0)a=dx<0?Math.PI:0;ui.val=Math.max(1,Math.min(10,Math.ceil((1-a/Math.PI)*10)));s.innerHTML=dialInner(null,ui.val,ui.val)};
+  const mv=e=>{const r=s.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=r.top+r.height*100/120-e.clientY;
+    let a=Math.atan2(dy,dx);if(a<0)a=dx<0?Math.PI:0;ui.val=Math.round((1+9*(1-a/Math.PI))*100)/100;s.innerHTML=dialInner(null,ui.val,n1(ui.val))};
   s.onpointerdown=e=>{s.setPointerCapture(e.pointerId);mv(e);s.onpointermove=mv};s.onpointerup=()=>s.onpointermove=null}
 
 const card=(c,tag="div",x="")=>`<${tag} class="row" ${x}><img src="${esc(c.thumb)}"><div><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small></div></${tag}>`;
@@ -90,16 +96,16 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
       <p>Таймер на выбор оценки</p><input type="number" min="5" max="600" placeholder="Секунд (пусто — без таймера)" value="${ui.timer||""}" oninput="ui.timer=+this.value||0">
       ${s.players.length<2?`<button class="main" id="share">Позвать друга</button>`:`<p>${nm(s.players[1].id)} в комнате.</p>`}
       <button class="main" id="start" ${s.players.length<2?"disabled":""}>Начать игру</button>`}
-  else if(s.phase==="clue")h=top+(giver?`${dial(s.target,null,s.target)}<p>Вам выпала оценка ${s.target} из 10. Выберите ${word}, который заслуживает именно её.</p>
+  else if(s.phase==="clue")h=top+(giver?`${dial(s.target,null,n1(s.target))}<p>Вам выпала зона около ${n1(s.target)} из 10 (зелёная — в точку, оранжевая — почти). Выберите ${word}, который заслуживает такой оценки.</p>
       <input id="q" placeholder="${s.kind==='albums'?'Название альбома или исполнитель':'Название трека или исполнитель'}" oninput="onInput(this.value)"><div id="res">${resHtml()}</div>`
     :`${dial(null,null,"?")}<p>${nm(s.giver)} выбирает трек…</p>`);
-  else if(s.phase==="guess")h=top+(giver?`${dial(s.target,null,s.target)}${clueCard(s.clue)}${PL}<p>Друг выбирает оценку. Попытка одна.</p>`
-    :`${clueCard(s.clue)}${PL}${dial(null,ui.val,ui.val)}<p>Послушайте и поставьте оценку от 1 до 10. Попытка одна.</p><button class="main" id="lock">Зафиксировать</button>`);
-  else if(s.phase==="reveal")h=top+`${dial(s.target,s.guess)}${clueCard(s.clue)}${PL}<p>${s.guess==null?`Время вышло, было ${s.target}`:`Было ${s.target}, поставили ${s.guess}`}</p>
-    <div class="pts ${s.gained<0?"neg":""}">${s.guess==null?"Время вышло ":{0:"В точку! ",1:"Почти! "}[Math.abs(s.target-s.guess)]||"Мимо "}${fmt(s.gained)}</div>
+  else if(s.phase==="guess")h=top+(giver?`${dial(s.target,null,n1(s.target))}${clueCard(s.clue)}${PL}<p>Друг выбирает оценку. Попытка одна.</p>`
+    :`${clueCard(s.clue)}${PL}${dial(null,ui.val,n1(ui.val))}<p>Послушайте и проведите пальцем по шкале, чтобы навести стрелку на оценку от 1 до 10. Попытка одна.</p><button class="main" id="lock">Зафиксировать</button>`);
+  else if(s.phase==="reveal")h=top+`${dial(s.target,s.guess,s.guess==null?"":n1(s.guess))}${clueCard(s.clue)}${PL}<p>${s.guess==null?`Время вышло, было ${n1(s.target)}`:`Было ${n1(s.target)}, поставили ${n1(s.guess)}`}</p>
+    <div class="pts ${s.gained<0?"neg":""}">${s.guess==null?"Время вышло ":s.gained>=250?"В точку! ":s.gained>0?"Почти! ":"Мимо "}${fmt(s.gained)}</div>
     ${!rounds&&s.gained<=0?`<p class="neg">Минус жизнь, осталось ${s.lives}</p>`:""}<button class="main" id="next">${s.over?"Итоги":"Дальше"}</button>`;
   else h=`<h1>${rounds?(s.total>=s.quota?"Квота взята!":"Не хватило"):"Жизни закончились"}</h1><p>${s.total} очков${rounds?` из ${s.quota}`:`, лучшая серия ${s.best}, раундов ${s.history.length}`}</p>
-    ${s.history.map(x=>`<div class="hrow"><span>${esc(x.title)}<br><small>${esc(x.artist)}</small></span><span>${x.target}→${x.guess??"—"} <b class="${x.gained<0?"neg":""}">${fmt(x.gained)}</b></span></div>`).join("")}
+    ${s.history.map(x=>`<div class="hrow"><span>${esc(x.title)}<br><small>${esc(x.artist)}</small></span><span>${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} <b class="${x.gained<0?"neg":""}">${fmt(x.gained)}</b></span></div>`).join("")}
     <button class="main" id="again">Сыграть ещё</button>`;
   $.innerHTML=h;bindPlayer();
   if(s.phase==="guess"&&!giver)bindDial();
@@ -114,7 +120,7 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
   on("again",()=>act("restart",{code}));tm()}
 
 async function tick(first){try{const s=first?await api("join",{code}):await api("state?code="+code);ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
-  if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5,res:[],round:s.round}}draw()}
+  if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5.5,res:[],round:s.round}}draw()}
   catch(e){dead=1;clearInterval(poll);$.innerHTML=`<p class="err">${esc(e.message)}</p>`}}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
