@@ -17,7 +17,7 @@ app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
 GREEN, ORANGE = 0.36, 0.54  # значения по умолчанию (старые комнаты)
-SCALES = ("classic", "mood", "energy", "time", "party", "fame", "old", "cringe")  # id шкал, подписи в index.html
+SCALES = ("classic", "mood", "energy", "time", "fame", "old")  # id шкал, подписи в index.html
 GRACE = 2  # запас на задержку сети при проверке таймера (сек)
 
 
