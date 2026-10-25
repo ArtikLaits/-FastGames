@@ -82,6 +82,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const api=async(p,b,retry)=>{for(let i=0;;i++){try{
   const r=await fetch("/api/"+p,{method:b?"POST":"GET",headers:{"X-Init":init,"Content-Type":"application/json"},body:b&&JSON.stringify(b)});
   if(retry&&i<5&&[502,503,504].includes(r.status)){note("Сервер просыпается, подождите…");await sleep(3000);continue}
+  if(r.status===401)throw new Error(tg?.initData?"Telegram не подтвердил запуск. Закройте игру и откройте заново из бота (на ПК лучше закрыть окно игры целиком).":"Игра открыта не из Telegram. Откройте её по ссылке t.me/FastGames67bot/FastGames, а не в браузере.");
   if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);
   unnote();return r.json()}
   catch(e){if(retry&&i<5&&e instanceof TypeError){note("Связь с сервером… пробуем ещё раз");await sleep(3000);continue}throw e}}};
