@@ -16,29 +16,35 @@ yt = YTMusic(language="ru")
 app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
-GREEN, ORANGE = 0.4, 1.2  # полуширина зелёной (250) и оранжевой (175) зон на шкале 1–10
-SCALES = ("classic", "mood", "energy", "time", "hard", "party", "fame", "old", "cringe", "gym")  # id шкал, подписи в index.html
+GREEN, ORANGE = 0.36, 0.54  # значения по умолчанию (старые комнаты)
+SCALES = ("classic", "mood", "energy", "time", "party", "fame", "old", "cringe")  # id шкал, подписи в index.html
 GRACE = 2  # запас на задержку сети при проверке таймера (сек)
 
 
 DIFFS = ("easy", "normal", "hard")
-ZONES = {"easy": (0.55, 1.5), "normal": (0.4, 1.2), "hard": (0.28, 0.9)}  # обычный режим: (зелёная, оранжевая) полуширина
-E_START, E_FLOOR = (0.5, 1.5), (0.18, 0.54)  # бесконечный режим: зоны стартуют широкими и сужаются, но не уже этого минимума
-TAU = {"easy": 14, "normal": 8, "hard": 4}  # скорость сужения: чем меньше, тем быстрее зона доходит до минимума
+# Ширина зон считается в делениях шкалы 1–10 (длина шкалы SPAN = 9).
+# G_PCT — ширина зелёной зоны (250 очков) в % шкалы. Оранжевая (175) — две полосы по краям зелёной,
+# каждая шириной в четверть зелёной (12% -> по 3% с каждой стороны).
+SPAN = 9
+G_PCT = {"easy": 12, "normal": 8, "hard": 4}
+G0 = {d: p / 100 * SPAN / 2 for d, p in G_PCT.items()}  # полуширина зелёной в делениях
+# Бесконечный режим: общая ширина зелёной уменьшается на STEP делений каждый раунд, но не ниже MIN_W.
+STEP = {"easy": 0.03, "normal": 0.02, "hard": 0.01}  # на сложной шаг меньше: зона и так узкая
+MIN_W = 0.24  # не уже этого (чуть шире зоны «идеала», которая 2 * PERFECT = 0.2)
+PERFECT, PERFECT_BONUS = 0.1, 200  # попадание ближе чем на 0.1 деления: +200 к очкам
 
 
 def zones(r):
-    """Полуширина зелёной и оранжевой зон для текущего раунда.
-    Обычный режим: постоянная, зависит от сложности.
-    Бесконечный: зона = минимум + (старт - минимум) * exp(-(раунд-1)/TAU), поэтому сужается плавно и никогда не пропадает."""
-    if r["mode"] != "endless":
-        return ZONES[r["diff"]]
-    k = math.exp(-(r["round"] - 1) / TAU[r["diff"]])
-    return tuple(round(f + (st - f) * k, 2) for st, f in zip(E_START, E_FLOOR))
+    """Полуширина зелёной и оранжевой зон для текущего раунда."""
+    d = r.get("diff") if r.get("diff") in G0 else "normal"
+    g = G0[d]
+    if r["mode"] == "endless":
+        g = max(MIN_W / 2, g - STEP[d] / 2 * (r["round"] - 1))
+    return round(g, 3), round(1.5 * g, 3)
 
 
 def points(d: float, green: float = GREEN, orange: float = ORANGE) -> int:
-    """Зелёная зона 250, оранжевая 175, дальше 0."""
+    """Зелёная зона 250, оранжевая 175, дальше 0 (бонус за идеал добавляется в finish)."""
     return 250 if d <= green else 175 if d <= orange else 0
 
 
@@ -96,7 +102,7 @@ def auth(init: str) -> dict:
 
 
 def blank(code):
-    return dict(code=code, game="wave", players=[], mode="rounds", roles="swap", kind="songs", diff="normal", green=GREEN, orange=ORANGE, scales=["classic"], scale="", phase="lobby", round=0, giver=None,
+    return dict(code=code, game="wave", players=[], mode="rounds", roles="swap", kind="songs", diff="normal", green=GREEN, orange=ORANGE, scales=["classic"], scale="", bag=[], perfect=False, phase="lobby", round=0, giver=None,
                 target=0, clue=None, guess=None, gained=0, total=0, streak=0, best=0, over=False, history=[],
                 first=0, timer=0, deadline=None, lives=0, lives_max=0)
 
@@ -112,10 +118,17 @@ def new_round(r):
         r["giver"] = ids[(r["first"] + r["round"] - 1) % 2]
     else:
         r["giver"] = ids[0 if r["roles"] == "host" else 1]
-    pool = [x for x in r["scales"] if x != r.get("scale")] or r["scales"]  # одну и ту же шкалу подряд не даём
-    r["scale"] = random.choice(pool)
+    # «мешок»: пока не выпали все выбранные шкалы, ни одна не повторяется; новый мешок не начинается с прошлой шкалы
+    bag = [x for x in r.get("bag") or [] if x in r["scales"]]
+    if not bag:
+        bag = list(r["scales"])
+        random.shuffle(bag)
+        if len(bag) > 1 and bag[0] == r.get("scale"):
+            bag.append(bag.pop(0))
+    r["scale"], r["bag"] = bag[0], bag[1:]
     r["green"], r["orange"] = zones(r)
-    r.update(target=round(random.uniform(1 + r["orange"], 10 - r["orange"]), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
+    # цель по всей шкале 1–10, включая крайности (зона у края просто обрезается краем шкалы)
+    r.update(target=round(random.uniform(1, 10), 2), clue=None, guess=None, gained=0, over=False, phase="clue", deadline=None)
 
 
 def room_for(code, uid):
@@ -130,10 +143,10 @@ def view(r, uid):
 
 
 def wview(r, uid):
-    keys = ("code", "players", "mode", "roles", "kind", "scale", "scales", "phase", "round", "giver", "clue", "guess",
+    keys = ("code", "players", "mode", "roles", "kind", "diff", "scale", "scales", "perfect", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
-    v.update(me=uid, link=APP_LINK, green=r["green"], orange=r["orange"], quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
+    v.update(me=uid, link=APP_LINK, green=r["green"], orange=r["orange"], zpct=round(100 * r["green"] / G0.get(r.get("diff"), G0["normal"])), gpct=round(100 * 2 * r["green"] / SPAN, 1), quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
              left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None)
     if uid == r["giver"] or r["phase"] in ("reveal", "finished"):
         v["target"] = r["target"]  # оценка скрыта от угадывающего до раскрытия
@@ -142,12 +155,14 @@ def wview(r, uid):
 
 def finish(r, g):
     """Завершает раунд. g=None — время вышло."""
-    gained = 0 if g is None else points(abs(g - r["target"]), r["green"], r["orange"])
+    d = None if g is None else abs(g - r["target"])
+    perfect = d is not None and d <= PERFECT
+    gained = 0 if d is None else points(d, r["green"], r["orange"]) + (PERFECT_BONUS if perfect else 0)
     c = r["clue"] or {"title": "Время вышло", "artist": ""}
-    r.update(guess=g, gained=gained, total=r["total"] + gained, phase="reveal", deadline=None)
+    r.update(guess=g, gained=gained, perfect=perfect, total=r["total"] + gained, phase="reveal", deadline=None)
     r["streak"] = r["streak"] + 1 if gained > 0 else 0  # «победа» = положительные очки
     r["best"] = max(r["best"], r["streak"])
-    r["history"].append(dict(title=c["title"], artist=c["artist"], target=r["target"], guess=g, gained=gained, scale=r["scale"]))
+    r["history"].append(dict(title=c["title"], artist=c["artist"], target=r["target"], guess=g, gained=gained, scale=r["scale"], perfect=perfect))
     if gained <= 0 and r["mode"] == "endless":  # промах (или просроченный ход) стоит жизни
         r["lives"] -= 1
     r["over"] = (r["mode"] == "rounds" and r["round"] >= ROUNDS) or (r["mode"] == "endless" and r["lives"] <= 0)
