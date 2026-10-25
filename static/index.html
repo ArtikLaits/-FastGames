@@ -89,7 +89,7 @@ const api=async(p,b,retry)=>{for(let i=0;;i++){try{
 const act=(p,b)=>api(p,b).then(()=>{prev="";tick()}).catch(e=>alert(e.message));
 let S,prev="",fails=0,ui={val:5.5,kind:"songs",res:[],round:-1,mode:"rounds",diff:"normal",roles:"swap",timer:60,timerOn:"0",lives:3,scales:["classic"],end:null,fx:-1};
 const SCALES=[["classic","Плохо","Идеально","Норм","общая оценка: от плохого трека до идеального"],["mood","Грустный","Весёлый","Спокойный","настроение трека"],["energy","Спокойный","Энергичный","Сбалансированный","сколько в треке энергии: под диван или под пробежку"],["time","Утро","Вечер","День","в какое время суток его лучше слушать"],["fame","Андеграунд","Мейнстрим","Мид","насколько трек популярен"],["old","Олдскул","Современная","Классика","из какой он эпохи"]];
-const SC=Object.fromEntries(SCALES.map(([i,l,r,m])=>[i,[l,r,m]])),isCl=()=>(S?.scale||"classic")==="classic",cen=v=>isCl()?n1(v):"";
+const SC=Object.fromEntries(SCALES.map(([i,l,r,m])=>[i,[l,r,m]])),cen=v=>n1(v);
 const col=g=>g>=250?"var(--teal)":g>0?"var(--amber)":"var(--rose)";
 let snd=(()=>{try{return localStorage.getItem("snd")!=="0"}catch(e){return true}})();
 const setSnd=v=>{snd=v;try{localStorage.setItem("snd",v?"1":"0")}catch(e){}},sndLabel=()=>snd?"🔔 Звук: вкл":"🔕 Звук: выкл";
@@ -126,7 +126,7 @@ function bindDial(){const s=el("dial");if(!s)return;
   s.onpointerup=up;s.onpointercancel=up}
 
 const card=(c,tag="div",x="")=>`<${tag} class="row" ${x}><img src="${esc(c.thumb)}"><div><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small></div></${tag}>`;
-const clueCard=c=>c?card(c,"a",`href="${c.url?esc(c.url):(c.kind==="albums"?"https://music.youtube.com/browse/":"https://music.youtube.com/watch?v=")+esc(c.id)}" target="_blank"`):"";
+const clueCard=c=>c?(c.url?card(c,"a",`href="${esc(c.url)}" target="_blank"`):card(c)):"";
 const resHtml=()=>ui.res.map((c,i)=>card(c,"div",`data-i="${i}"`)).join("");
 const au=new Audio();au.preload="none";
 let pv={items:null,idx:0,state:"idle"};
@@ -152,36 +152,35 @@ const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAt
 const segc=(k,o,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>`;
 const FD=[["easy","Лёгкая"],["normal","Нормальная"],["hard","Сложная"]];
 const GENRES=["Поп","Рэп / хип-хоп","R&B / соул","Электроника","Рок / альтернатива","Джаз / блюз","Классика / саундтреки","Фолк / кантри","Латино / мировая / регги"];
-const FAQW=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
+const FAQW=()=>{const C=S&&S.cfg||{gpct:{easy:16,normal:12,hard:8},step:{easy:.03,normal:.02,hard:.01},minw:.24,span:9,perfect:.1,bonus:200};
+  const r1=x=>Math.round(x*10)/10,DN={easy:"Лёгкая",normal:"Нормальная",hard:"Сложная"},DK=["easy","normal","hard"];
+  const gp=(d,n)=>r1(Math.max(C.minw,C.gpct[d]/100*C.span-C.step[d]*(n-1))/C.span*100),RN=[1,5,10,20];
+  return`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
   <h3>Суть</h3><p>Ведущему выпадает скрытая зона на шкале. Он выбирает трек или альбом, который в неё попадает. Друг слушает превью (кнопка ▶) и ставит стрелку. Попытка одна.</p>
   <h3>Очки</h3><p>Зелёная зона: +250. Оранжевая (две узкие полосы по бокам зелёной, каждая в четверть её ширины): +175. Мимо: 0.</p>
-  <p><b>Идеал:</b> если стрелка ближе чем на 0.1 деления к центру зоны, к очкам добавляется +200 (всего 450).</p>
+  <p><b>Идеал:</b> если стрелка ближе чем на ${C.perfect} деления к центру зоны, к очкам добавляется +${C.bonus} (всего ${250+C.bonus}).</p>
   <h3>Режимы</h3><p><b>5 раундов</b>: набрать ${S?S.quota:1000} очков за 5 раундов. Размер зон постоянный и зависит от сложности.</p><p><b>Бесконечный</b>: каждый промах отнимает жизнь, играем пока они не кончатся. Зелёная зона с каждым раундом сужается.</p>
   <h3>Что угадываем</h3><p>Треки или альбомы. У альбома превью играет по всем трекам, листать можно стрелками ‹ ›.</p>
   <h3>Кто загадывает</h3><p><b>Меняемся</b>: первого ведущего выбирает жребий, дальше по очереди. <b>Я</b> или <b>Друг</b>: ведущий всегда один.</p>
   <h3>Сложность</h3><p>Задаёт ширину зелёной зоны в % от длины шкалы:</p>
   <div class="scl" style="grid-template-columns:1.3fr repeat(2,1fr);text-align:right"><span></span><span><b>зелёная</b></span><span><b>оранжевые (с каждой стороны)</b></span>
-    <span style="text-align:left">Лёгкая</span><span>12%</span><span>3%</span>
-    <span style="text-align:left">Нормальная</span><span>8%</span><span>2%</span>
-    <span style="text-align:left">Сложная</span><span>4%</span><span>1%</span></div>
-  <p>В 5 раундах зона постоянная. В бесконечном режиме первый раунд такой же, а дальше зелёная зона сужается каждый раунд: на лёгкой на 0.03 деления, на нормальной на 0.02, на сложной на 0.01 (на сложной шаг меньше, потому что зона и так узкая). Меньше 2.7% шкалы она не станет. В шапке видно, сколько осталось от стартовой зоны.</p>
+    ${DK.map(d=>`<span style="text-align:left">${DN[d]}</span><span>${C.gpct[d]}%</span><span>${r1(C.gpct[d]/4)}%</span>`).join("")}</div>
+  <p>В 5 раундах зона постоянная. В бесконечном режиме первый раунд такой же, а дальше зелёная зона сужается каждый раунд: на лёгкой на ${C.step.easy} деления, на нормальной на ${C.step.normal}, на сложной на ${C.step.hard}. Меньше ${r1(C.minw/C.span*100)}% шкалы она не станет. В шапке видно, сколько осталось от стартовой зоны.</p>
   <p>Зелёная зона в % шкалы по раундам бесконечного режима:</p>
-  <div class="scl" style="grid-template-columns:1.3fr repeat(4,1fr);text-align:right"><span></span><span><b>1</b></span><span><b>5</b></span><span><b>10</b></span><span><b>20</b></span>
-    <span style="text-align:left">Лёгкая</span><span>12</span><span>10.7</span><span>9</span><span>5.7</span>
-    <span style="text-align:left">Нормальная</span><span>8</span><span>7.1</span><span>6</span><span>3.8</span>
-    <span style="text-align:left">Сложная</span><span>4</span><span>3.6</span><span>3</span><span>2.7</span></div>
-  <h3>Шкалы</h3><p>Можно выбрать одну или несколько. Если несколько, они выпадают в случайном порядке и не повторяются, пока не выпадут все выбранные. У каждой шкалы три подписи: два края и середина (она написана над шкалой). «Слабо ↔ Огонь» классическая, с оценкой числом от 1 до 10. На остальных чисел нет, ориентируйтесь по подписям.</p>
+  <div class="scl" style="grid-template-columns:1.3fr repeat(4,1fr);text-align:right"><span></span>${RN.map(n=>`<span><b>${n}</b></span>`).join("")}
+    ${DK.map(d=>`<span style="text-align:left">${DN[d]}</span>${RN.map(n=>`<span>${gp(d,n)}</span>`).join("")}`).join("")}</div>
+  <h3>Шкалы</h3><p>Можно выбрать одну или несколько. Если несколько, они выпадают в случайном порядке и не повторяются, пока не выпадут все выбранные. У каждой шкалы три подписи: два края и середина (она написана над шкалой). Положение на любой шкале показывается числом от 1 до 10: 1 это левый край, 10 правый.</p>
   <div class="scl" style="grid-template-columns:1fr">${SCALES.map(([i,l,r,m])=>`<span>${l} · ${m} · ${r}</span>`).join("")}</div>
   <h3>Жизни</h3><p>Только в бесконечном режиме: сколько промахов можно допустить.</p>
-  <h3>Таймер</h3><p>Ограничивает время на выбор оценки. Не успел: это промах (0 очков и минус жизнь в бесконечном режиме).</p></div>`;
+  <h3>Таймер</h3><p>Ограничивает время на выбор оценки. Не успел: это промах (0 очков и минус жизнь в бесконечном режиме).</p></div>`};
 const FAQM=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
   <h3>Суть</h3><p>Сверху появляется тема. Оба тайно выбирают трек, который под неё подходит, затем выборы раскрываются. Цель: совпасть с другом.</p>
-  <h3>Что считается совпадением</h3><p><b>Жанр</b>: крупная группа (поп, рэп, рок и так далее), определяется автоматически по данным iTunes и Deezer. <b>Десятилетие</b> выхода трека. <b>Тот же трек</b>. На карточках видно, какие жанр и десятилетие определились.</p>
+  <h3>Что считается совпадением</h3><p><b>Жанр</b>: крупная группа (поп, рэп, рок и так далее), определяется автоматически по данным iTunes и Deezer. <b>Исполнитель</b>. <b>Десятилетие</b> выхода трека. <b>Тот же трек</b>. На карточках видно, какие жанр и десятилетие определились.</p>
   <div class="scl">${GENRES.map(x=>`<span>${x}</span>`).join("")}</div>
   <h3>Попытки</h3><p>В раунде до 3 попыток. Если совпало не всё, можно выбрать новый трек, глядя на выбор друга. Свои прошлые треки в раунде повторять нельзя.</p>
-  <h3>Очки</h3><p>Каждый критерий засчитывается один раз за раунд, чем раньше попытка, тем больше очков.</p>
-  <p>Жанр: 150 / 100 / 60<br>Десятилетие: 60 / 40 / 25<br>Тот же трек: +100 на любой попытке</p>
-  <h3>Риск</h3><p>Если что-то уже совпало, можно продолжить ради большего, но каждое продолжение отнимает 25% очков раунда. Продолжить можно только если согласны оба, а завершить раунд может любой. Если не совпало ничего, терять нечего, идём дальше.</p>
+  <h3>Очки</h3><p>Каждый критерий засчитывается один раз за раунд.</p>
+  <p>Жанр: 70 / 50 / 30 (по номеру попытки)<br>Исполнитель: +30<br>Десятилетие: +30<br>Тот же трек: +150</p>
+  <h3>Риск</h3><p>Если что-то уже совпало, можно продолжить ради большего, но каждое продолжение отнимает 90% очков раунда. Продолжить можно только если согласны оба, а завершить раунд может любой. Если не совпало ничего, терять нечего, идём дальше.</p>
   <h3>Режимы</h3><p><b>5 раундов</b>: набрать 500 очков. <b>Бесконечный</b>: раунд без единого очка отнимает жизнь, играем пока они не кончатся.</p>
   <h3>Темы</h3><p>Можно выбрать одну или несколько групп. Тема не повторяется, пока не кончатся все выбранные.</p>
   <h3>Таймер</h3><p>Ограничивает время на выбор трека в каждой попытке. Не успел: попытка без трека.</p></div>`;
@@ -214,22 +213,22 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
       <div class="lbl">Таймер на выбор оценки</div>${segc("timerOn",[["0","Выкл"],["1","Вкл"]])}
       ${ui.timerOn==="1"?`<div class="tmr"><input type="range" min="30" max="180" step="5" value="${ui.timer}" oninput="ui.timer=+this.value;el('tv').textContent=this.value+' с'"><b id="tv">${ui.timer} с</b></div>`:""}
       <div class="acts">${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}<button class="main" id="start" ${s.players.length<2?"disabled":""}>Начать игру</button></div>`}
-  else if(s.phase==="clue")h=top+scl+(giver?`${dial(s.target,null,cen(s.target))}<p>${cl?`Вам выпала зона около ${n1(s.target)} из 10 (зелёная — в точку, оранжевая — почти). Выберите ${word}, который заслуживает такой оценки.`:`Выберите ${word}, который лежит в зелёной зоне шкалы (оранжевая — почти).`}</p>
+  else if(s.phase==="clue")h=top+scl+(giver?`${dial(s.target,null,cen(s.target))}<p>Вам выпала зона около ${n1(s.target)} из 10 (зелёная — в точку, оранжевая — почти). ${cl?`Выберите ${word}, который заслуживает такой оценки.`:`1 — «${esc(sl[0])}», 10 — «${esc(sl[1])}». Выберите ${word}, который лежит в этой зоне.`}</p>
       <input id="q" placeholder="${s.kind==='albums'?'Название альбома или исполнитель':'Название трека или исполнитель'}" oninput="onInput(this.value)"><div id="res">${resHtml()}</div>`
     :`${dial(null,null,"?")}<p>${nm(s.giver)} выбирает ${word}…</p>`);
   else if(s.phase==="guess")h=top+scl+(giver?`${dial(s.target,null,cen(s.target))}${clueCard(s.clue)}${PL}<p>Друг расставляет стрелку. Попытка одна.</p>`
-    :`${clueCard(s.clue)}${PL}${dial(null,ui.val,cen(ui.val))}<p>${cl?"Послушайте и проведите пальцем по шкале, чтобы навести стрелку на оценку от 1 до 10.":`Куда на шкале попадает этот ${word}? Проведите пальцем по шкале.`} Попытка одна.</p><button class="main" id="lock">Зафиксировать</button>`);
-  else if(s.phase==="reveal")h=top+scl+`${dial(s.target,s.guess,s.guess==null||!cl?"":n1(s.guess),1)}${clueCard(s.clue)}${PL}${cl?`<p>${s.guess==null?`Время вышло, было ${n1(s.target)}`:`Было ${n1(s.target)}, поставили ${n1(s.guess)}`}</p>`:""}
+    :`${clueCard(s.clue)}${PL}${dial(null,ui.val,cen(ui.val))}<p>${cl?"Послушайте и проведите пальцем по шкале, чтобы навести стрелку на оценку от 1 до 10.":`Куда на шкале попадает этот ${word}? Проведите пальцем по шкале: 1 — «${esc(sl[0])}», 10 — «${esc(sl[1])}».`} Попытка одна.</p><button class="main" id="lock">Зафиксировать</button>`);
+  else if(s.phase==="reveal")h=top+scl+`${dial(s.target,s.guess,s.guess==null?"":n1(s.guess),1)}${clueCard(s.clue)}${PL}<p>${s.guess==null?`Время вышло, было ${n1(s.target)}`:`Было ${n1(s.target)}, поставили ${n1(s.guess)}`}</p>
     <div class="pts">${s.guess==null?"Время вышло ":s.perfect?"Идеально! ":s.gained>=250?"В точку! ":s.gained>0?"Почти! ":"Мимо "}${fmt(s.gained)}</div>${s.perfect?`<p>250 за зелёную зону и +200 за попадание ближе чем на 0.1</p>`:""}
     ${!rounds&&s.gained<=0?`<p class="neg">Минус жизнь, осталось ${s.lives}</p>`:""}<button class="main" id="next">${s.over?"Итоги":"Дальше"}</button>`;
   else{const H=s.history,ex=H.filter(x=>x.gained>=250).length,nr=H.filter(x=>x.gained>0&&x.gained<250).length,ms=H.length-ex-nr,pf=H.filter(x=>x.perfect).length,
       bst=H.filter(x=>x.guess!=null&&x.gained>0).sort((a,b)=>Math.abs(a.target-a.guess)-Math.abs(b.target-b.guess))[0];
     h=`<h1>${rounds?(s.total>=s.quota?"Вы на одной волне!":"Пока не на одной волне"):"Жизни закончились"}</h1>
     <div class="bigp">${s.total}${rounds?` <span style="font:600 15px Manrope;color:var(--dim)">из ${s.quota}</span>`:""}</div>
-    ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<div class="stats"><div class="stat"><b>${H.length}</b><small>раундов</small></div><div class="stat"><b>${s.best}</b><small>лучшая серия</small></div><div class="stat"><b>${s.gpct}%</b><small>зона к концу (было ${{easy:12,normal:8,hard:4}[s.diff]||8}%)</small></div></div><p>Сложность: ${{easy:"лёгкая",normal:"нормальная",hard:"сложная"}[s.diff]||""}${H.length?` · средний раунд: <b>${Math.round(s.total/H.length)}</b>`:""}</p>`}
+    ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<div class="stats"><div class="stat"><b>${H.length}</b><small>раундов</small></div><div class="stat"><b>${s.best}</b><small>лучшая серия</small></div><div class="stat"><b>${s.gpct}%</b><small>зона к концу (было ${s.cfg.gpct[s.diff]||12}%)</small></div></div><p>Сложность: ${{easy:"лёгкая",normal:"нормальная",hard:"сложная"}[s.diff]||""}${H.length?` · средний раунд: <b>${Math.round(s.total/H.length)}</b>`:""}</p>`}
     <div class="stats">${pf?`<div class="stat"><b style="color:var(--amber)">★ ${pf}</b><small>идеально</small></div>`:""}<div class="stat"><b style="color:var(--teal)">${ex}</b><small>в точку</small></div><div class="stat"><b style="color:var(--amber)">${nr}</b><small>почти</small></div><div class="stat"><b style="color:var(--rose)">${ms}</b><small>мимо</small></div></div>
     ${bst?`<p>Лучший раунд: <b>${esc(bst.title)}</b></p>`:""}
-    ${H.map(x=>{const c=(x.scale||"classic")==="classic",l=SC[x.scale]||SC.classic;return`<div class="hrow"><span class="dot" style="background:${col(x.gained)}"></span><span style="flex:1;min-width:0">${x.perfect?"★ ":""}${esc(x.title)}<br><small>${esc(x.artist)}${c?"":` · ${esc(l[0])} ↔ ${esc(l[1])}`}</small></span><span style="text-align:right">${c?`${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} `:""}<b>${fmt(x.gained)}</b></span></div>`}).join("")}
+    ${H.map(x=>{const c=(x.scale||"classic")==="classic",l=SC[x.scale]||SC.classic;return`<div class="hrow"><span class="dot" style="background:${col(x.gained)}"></span><span style="flex:1;min-width:0">${x.perfect?"★ ":""}${esc(x.title)}<br><small>${esc(x.artist)}${c?"":` · ${esc(l[0])} ↔ ${esc(l[1])}`}</small></span><span style="text-align:right">${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} <b>${fmt(x.gained)}</b></span></div>`}).join("")}
     <button class="main" id="again">Реванш</button><button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   $.innerHTML=h+foot();bindPlayer();bindSnd();
   if(s.phase==="guess"&&!giver)bindDial();
@@ -249,13 +248,12 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
     if(ui.fx!==s.round){ui.fx=s.round;setTimeout(()=>sfx(s.guess==null||s.gained<=0?"miss":s.perfect?"perfect":s.gained>=250?"exact":"near"),950)}}
   tm()}
 
-const CPN={genre:"жанр",decade:"десятилетие",track:"трек"};
+const CPN={genre:"жанр",artist:"исполнитель",decade:"десятилетие",track:"трек"},CK=["genre","artist","decade","track"];
 const decL=d=>d?d+"-е":"год ?",mmeta=c=>`${esc(c.gl||"жанр ?")} · ${decL(c.dec)}`;
-const mlink=c=>c.url?esc(c.url):"https://music.youtube.com/watch?v="+esc(c.id);
-const mcard=(c,who)=>c?`<a class="row" href="${mlink(c)}" target="_blank"><img src="${esc(c.thumb)}"><div style="min-width:0"><small>${who}</small><br><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small><br><small class="mm">${mmeta(c)}</small></div></a>`
+const mcard=(c,who)=>c?`<a class="row" ${c.url?`href="${esc(c.url)}" target="_blank"`:""}><img src="${esc(c.thumb)}"><div style="min-width:0"><small>${who}</small><br><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small><br><small class="mm">${mmeta(c)}</small></div></a>`
   :`<div class="row"><div><small>${who}</small><br><b>Не успел выбрать</b></div></div>`;
 const mrow=(c,who)=>`<div class="mrow"><b>${who}</b> ${c?`${esc(c.title)} <small>· ${esc(c.artist)} · ${mmeta(c)}</small>`:"<small>не выбрал</small>"}</div>`;
-const hitChips=a=>["genre","decade","track"].map(k=>`<span class="mc ${a.hit[k]?"ok":""}">${a.hit[k]?"✓":"✗"} ${CPN[k]}${a.gains[k]?` +${a.gains[k]}`:""}</span>`).join("");
+const hitChips=a=>CK.map(k=>`<span class="mc ${a.hit[k]?"ok":""}">${a.hit[k]?"✓":"✗"} ${CPN[k]}${a.gains[k]?` +${a.gains[k]}`:""}</span>`).join("");
 function drawM(){const s=S,host=s.players[0].id===s.me,rounds=s.mode==="rounds",mi=s.players.findIndex(p=>p.id===s.me);
   const who=i=>i===mi?"Вы":esc(s.players[i].name),fr=1-mi;
   const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span>${faqB}</div>`;
@@ -293,7 +291,7 @@ function drawM(){const s=S,host=s.players[0].id===s.me,rounds=s.mode==="rounds",
     h=`<h1>${rounds?(s.total>=s.quota?"Вы на одной волне!":"Пока не на одной волне"):"Жизни закончились"}</h1>
     <div class="bigp">${s.total}${rounds?` <span style="font:600 15px Manrope;color:var(--dim)">из ${s.quota}</span>`:""}</div>
     ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<p>Раундов сыграно: <b>${H.length}</b></p>`}
-    ${H.map(x=>`<div class="hrow"><span class="dot" style="background:${col2(x.rpts)}"></span><span style="flex:1;min-width:0">${esc(x.theme)}<br><small>${["genre","decade","track"].filter(k=>x.got[k]).map(k=>CPN[k]).join(", ")||"ничего не совпало"}</small></span><b>${fmt(x.rpts)}</b></div>`).join("")}
+    ${H.map(x=>`<div class="hrow"><span class="dot" style="background:${col2(x.rpts)}"></span><span style="flex:1;min-width:0">${esc(x.theme)}<br><small>${CK.filter(k=>x.got[k]).map(k=>CPN[k]).join(", ")||"ничего не совпало"}</small></span><b>${fmt(x.rpts)}</b></div>`).join("")}
     <button class="main" id="again">Реванш</button><button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   const hadq=document.activeElement&&document.activeElement.id==="q";
   $.innerHTML=h+foot();bindSnd();
