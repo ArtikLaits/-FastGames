@@ -5,14 +5,12 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from ytmusicapi import YTMusic
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
 APP_LINK = os.getenv("APP_LINK", "")    # например https://t.me/my_bot/volna
 SB_URL = os.getenv("SUPABASE_URL", "").rstrip("/") + "/rest/v1/rooms"
 SB_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
 http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Content-Type": "application/json"})  # ключ sb_secret_... только в apikey
-yt = YTMusic(language="ru")
 app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
@@ -146,7 +144,7 @@ def wview(r, uid):
     keys = ("code", "players", "mode", "roles", "kind", "diff", "scale", "scales", "perfect", "phase", "round", "giver", "clue", "guess",
             "gained", "total", "streak", "best", "over", "history", "lives", "lives_max")
     v = {k: r[k] for k in keys}
-    v.update(me=uid, link=APP_LINK, green=r["green"], orange=r["orange"], zpct=round(100 * r["green"] / G0.get(r.get("diff"), G0["normal"])), gpct=round(100 * 2 * r["green"] / SPAN, 1), quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
+    v.update(me=uid, link=APP_LINK, cfg=dict(gpct=G_PCT, step=STEP, minw=MIN_W, span=SPAN, perfect=PERFECT, bonus=PERFECT_BONUS), green=r["green"], orange=r["orange"], zpct=round(100 * r["green"] / G0.get(r.get("diff"), G0["normal"])), gpct=round(100 * 2 * r["green"] / SPAN, 1), quota=QUOTA, rounds=ROUNDS, timer=r["timer"],
              left=max(0, round(r["deadline"] - time.time())) if r["deadline"] else None)
     if uid == r["giver"] or r["phase"] in ("reveal", "finished"):
         v["target"] = r["target"]  # оценка скрыта от угадывающего до раскрытия
@@ -338,13 +336,6 @@ def itunes_one(q, kind, country):
                  url=x.get("trackViewUrl") or x.get("collectionViewUrl") or "") for x in r.json().get("results", [])]
 
 
-def yt_one(q, kind):
-    return [dict(id=x.get("videoId") or x.get("browseId") or "", title=x.get("title", ""),
-                 artist=", ".join(a["name"] for a in x.get("artists") or []),
-                 thumb=(x.get("thumbnails") or [{}])[-1].get("url", ""), kind=kind)
-            for x in yt.search(q, filter=kind, limit=20)]
-
-
 def deezer_one(q, kind):
     r = httpx.get("https://api.deezer.com/search" + ("" if kind == "songs" else "/album"), timeout=8, params=dict(q=q, limit=40))
     return [dict(id="dz" + str(x.get("id")), title=x.get("title", ""), artist=(x.get("artist") or {}).get("name", ""),
@@ -366,7 +357,7 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
         return []
     kind = "albums" if kind == "albums" else "songs"
     from concurrent.futures import ThreadPoolExecutor
-    sources = [("YT", lambda: yt_one(q, kind)), ("DZ", lambda: deezer_one(q, kind))] + [(c, (lambda c=c: itunes_one(q, kind, c))) for c in ("US", "RU", "DE", "GB")]
+    sources = [("DZ", lambda: deezer_one(q, kind))] + [(c, (lambda c=c: itunes_one(q, kind, c))) for c in ("US", "RU", "DE", "GB")]
     ex = ThreadPoolExecutor(len(sources))
     futs = [(n, ex.submit(f)) for n, f in sources]
     lists = []
@@ -387,7 +378,7 @@ def search(q: str, kind: str = "songs", x_init: str = Header("")):
                 out.append(x)
     if not out:
         raise HTTPException(502, "Поиск музыки недоступен")
-    out.sort(key=lambda x: -score(x, toks))  # устойчивая сортировка: при равенстве YT выше, затем магазины по порядку
+    out.sort(key=lambda x: -score(x, toks))  # устойчивая сортировка: при равенстве Deezer выше, затем iTunes по порядку
     return out[:12]
 
 
@@ -467,8 +458,8 @@ def preview(code: str, x_init: str = Header("")):
 
 
 # ---------- «Совпадение» ----------
-M_QUOTA, M_ATT, M_RISK = 500, 3, 0.25  # квота очков, попыток в раунде, штраф за продолжение (доля очков раунда)
-M_GENRE, M_DECADE, M_TRACK = (150, 100, 60), (60, 40, 25), 100  # очки по номеру попытки, трек даёт фиксированный бонус
+M_QUOTA, M_ATT, M_RISK = 500, 3, 0.9  # квота очков, попыток в раунде, штраф за продолжение (доля очков раунда)
+M_GENRE, M_ARTIST, M_DECADE, M_TRACK = (70, 50, 30), 30, 30, 150  # жанр зависит от номера попытки, остальное фиксировано
 THEMES = json.load(open(os.path.join(os.path.dirname(__file__), "themes.json"), encoding="utf-8"))  # [{id, name, themes}]
 ALL_THEMES = [(g["id"], t) for g in THEMES for t in g["themes"]]
 GENRES = (  # (id, подпись, ключевые слова); порядок важен: побеждает первое совпадение
@@ -534,16 +525,14 @@ def it_meta(c):
 
 
 def track_meta(c):
-    """Крупная группа жанра и десятилетие выхода. Источники: Deezer и iTunes, у YouTube Music своих данных нет."""
+    """Крупная группа жанра и десятилетие выхода. Источники: Deezer и iTunes."""
     cid = c.get("id", "")
     if cid in META:
         return META[cid]
     if cid.startswith("dz"):
         steps = (lambda: dz_meta(cid[2:]), lambda: it_meta(c))
-    elif cid.isdigit():
+    else:  # числовой id — это iTunes
         steps = (lambda: it_meta(c), lambda: dz_search_meta(c))
-    else:
-        steps = (lambda: dz_search_meta(c), lambda: it_meta(c))
     genre, year = "", None
     for f in steps:
         try:
@@ -565,6 +554,12 @@ def track_meta(c):
 
 def tkey(c):
     return (re.sub(r"\W+", "", c["title"].lower()), re.sub(r"\W+", "", c["artist"].lower()))
+
+
+def artists(c):
+    """Множество исполнителей трека: «A, B», «A & B», «A feat. B» считаем несколькими."""
+    parts = re.split(r",|&|/|;|\bfeat\.?|\bft\.?|\bwith\b|\band\b|\bx\b|\bи\b", c["artist"].lower())
+    return {n for n in (re.sub(r"\W+", "", x) for x in parts) if n}
 
 
 def same_track(a, b):
@@ -600,13 +595,14 @@ def m_resolve(r):
     """Сравнивает выборы текущей попытки и начисляет очки. Каждый критерий засчитывается один раз за раунд."""
     a, b = [r["picks"].get(p["id"]) for p in r["players"]]
     n = r["attempt"]
-    hit = dict(genre=False, decade=False, track=False)
+    hit = dict(genre=False, artist=False, decade=False, track=False)
     if a and b:
         hit["track"] = same_track(a, b)
         hit["genre"] = hit["track"] or bool(a["genre"] and a["genre"] == b["genre"])
+        hit["artist"] = hit["track"] or bool(artists(a) & artists(b))
         hit["decade"] = hit["track"] or bool(a["dec"] and a["dec"] == b["dec"])
     gains = {}
-    for k, pts in (("genre", M_GENRE[n - 1]), ("decade", M_DECADE[n - 1]), ("track", M_TRACK)):
+    for k, pts in (("genre", M_GENRE[n - 1]), ("artist", M_ARTIST), ("decade", M_DECADE), ("track", M_TRACK)):
         if hit[k] and k not in r["got"]:
             r["got"][k] = n
             gains[k] = pts
@@ -615,7 +611,7 @@ def m_resolve(r):
     r["attempts"].append(dict(n=n, picks=[a, b], hit=hit, gains=gains, gained=gained, pen=r["pen_now"]))
     r["pen_now"] = 0
     r["picks"] = {}
-    if len(r["got"]) == 3 or n >= M_ATT:
+    if len(r["got"]) == 4 or n >= M_ATT:
         m_end_round(r)
     else:
         r.update(phase="reveal", votes={}, deadline=None)
