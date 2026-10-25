@@ -57,7 +57,7 @@ input[type=range]{flex:1;width:auto;margin:0;padding:0;background:none;accent-co
 .foot{margin-top:18px;text-align:center}.foot button{background:none;border:0;color:var(--dim);font:600 13px Manrope}
 .bigp{font:700 34px Unbounded,Manrope;color:var(--amber);margin:6px 0 2px}
 .pbar2{height:8px;border-radius:4px;background:#2d3363;overflow:hidden;margin:6px 0 14px}.pbar2 i{display:block;height:100%;background:var(--teal)}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.stat{background:var(--panel);border-radius:12px;padding:10px 4px;text-align:center}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px;margin:10px 0}.stat{background:var(--panel);border-radius:12px;padding:10px 4px;text-align:center}
 .stat b{display:block;font:700 22px Unbounded,Manrope}.stat small{font-size:12px}
 .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px}
 .theme{background:var(--panel);border:1px solid #3a4080;border-radius:16px;padding:12px 16px;margin:4px 0 10px}
@@ -67,8 +67,11 @@ input[type=range]{flex:1;width:auto;margin:0;padding:0;background:none;accent-co
 .att .row{background:#1c2045;margin:6px 0}.mrow{font-size:14px;margin:4px 0;word-break:break-word}
 .mcs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mc{padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;background:#2d3363;color:var(--dim)}.mc.ok{background:var(--teal);color:#06302e}
 .mm{color:var(--amber)}
+.sc2{text-align:center;color:var(--dim);font-size:12px;margin:-4px 0 8px}
+html,body{overscroll-behavior:none}
 </style></head><body><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();try{tg?.setHeaderColor("#171a38");tg?.setBackgroundColor("#171a38")}catch(e){}
+const swipes=on=>{try{on?tg?.enableVerticalSwipes?.():tg?.disableVerticalSwipes?.()}catch(e){}};
 const qs=new URLSearchParams(location.search),el=i=>document.getElementById(i),$=el("app");
 const init=tg?.initData||"debug:"+(qs.get("u")||"player");
 let code="",poll;
@@ -84,8 +87,8 @@ const api=async(p,b,retry)=>{for(let i=0;;i++){try{
   catch(e){if(retry&&i<5&&e instanceof TypeError){note("Связь с сервером… пробуем ещё раз");await sleep(3000);continue}throw e}}};
 const act=(p,b)=>api(p,b).then(()=>{prev="";tick()}).catch(e=>alert(e.message));
 let S,prev="",fails=0,ui={val:5.5,kind:"songs",res:[],round:-1,mode:"rounds",diff:"normal",roles:"swap",timer:60,timerOn:"0",lives:3,scales:["classic"],end:null,fx:-1};
-const SCALES=[["classic","Слабо","Огонь"],["mood","Грустный","Весёлый"],["energy","Спокойный","Энергичный"],["time","Для утра","Для ночи"],["hard","Нежный","Жёсткий"],["party","Один дома","На тусовке"],["fame","Мейнстрим","Андеграунд"],["old","Олдскул","Свежак"],["cringe","Кринж","База"],["gym","Для сна","Для зала"]];
-const SC=Object.fromEntries(SCALES.map(([i,l,r])=>[i,[l,r]])),isCl=()=>(S?.scale||"classic")==="classic",cen=v=>isCl()?n1(v):"";
+const SCALES=[["classic","Слабо","Огонь","Норм","общая оценка: от слабого трека до огня"],["mood","Грустный","Весёлый","Спокойный","настроение трека"],["energy","Расслабляет","Заряжает","Фон","сколько в треке энергии: под диван или под пробежку"],["time","Утро","Ночь","День","в какое время суток его лучше слушать"],["party","В наушниках","На вечеринке","В компании","где он звучит лучше всего"],["fame","Андеграунд","Мейнстрим","Известный","насколько трек популярен"],["old","Старьё","Свежак","Классика","из какой он эпохи"],["cringe","Кринж","База","Терпимо","не стыдно ли включить при людях"]];
+const SC=Object.fromEntries(SCALES.map(([i,l,r,m])=>[i,[l,r,m]])),isCl=()=>(S?.scale||"classic")==="classic",cen=v=>isCl()?n1(v):"";
 const col=g=>g>=250?"var(--teal)":g>0?"var(--amber)":"var(--rose)";
 let snd=(()=>{try{return localStorage.getItem("snd")!=="0"}catch(e){return true}})();
 const setSnd=v=>{snd=v;try{localStorage.setItem("snd",v?"1":"0")}catch(e){}},sndLabel=()=>snd?"🔔 Звук: вкл":"🔕 Звук: выкл";
@@ -94,8 +97,8 @@ const bindSnd=()=>{const b=el("snd");if(b)b.onclick=()=>{setSnd(!snd);b.textCont
 let ac;const tone=(f,t0,d,v=.05,ty="sine")=>{const o=ac.createOscillator(),g=ac.createGain(),n=ac.currentTime+t0;o.type=ty;o.frequency.value=f;
   g.gain.setValueAtTime(.0001,n);g.gain.linearRampToValueAtTime(v,n+.02);g.gain.exponentialRampToValueAtTime(.0001,n+d);o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+d+.05)};
 function sfx(k){if(!snd)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
-  ({exact:()=>{tone(660,0,.25);tone(880,.13,.4)},near:()=>tone(587,0,.3),miss:()=>tone(196,0,.4,.04,"triangle"),lock:()=>tone(440,0,.08,.03)})[k]()}catch(e){}
-  try{const h=tg?.HapticFeedback;k==="lock"?h?.impactOccurred("light"):h?.notificationOccurred({exact:"success",near:"warning",miss:"error"}[k])}catch(e){}}
+  ({perfect:()=>{tone(660,0,.2);tone(880,.11,.2);tone(1175,.22,.5)},exact:()=>{tone(660,0,.25);tone(880,.13,.4)},near:()=>tone(587,0,.3),miss:()=>tone(196,0,.4,.04,"triangle"),lock:()=>tone(440,0,.08,.03)})[k]()}catch(e){}
+  try{const h=tg?.HapticFeedback;k==="lock"?h?.impactOccurred("light"):h?.notificationOccurred({perfect:"success",exact:"success",near:"warning",miss:"error"}[k])}catch(e){}}
 
 const A=v=>Math.PI*(1-(v-1)/9),Q=(v,r)=>[100+r*Math.cos(A(v)),100-r*Math.sin(A(v))];
 const seg=(a,b,f)=>{a=Math.max(1,a);b=Math.min(10,b);const[p,q]=Q(a,90),[r,s]=Q(b,90),[t,u]=Q(b,46),[x,y]=Q(a,46);
@@ -105,15 +108,21 @@ function dialInner(t,g,c,anim){const gr=S?.green??.4,or=S?.orange??1.2,sl=SC[S?.
   let s=`<path d="M32 100A68 68 0 0 1 168 100" fill="none" stroke="#2d3363" stroke-width="44"/>`;
   if(t!=null)s+=seg(t-or,t+or,"#ffb84d")+seg(t-gr,t+gr,"#3fd0c9");
   if(g!=null){const d=(g-5.5)*20;s+=`<g ${anim?`id="nd" data-to="${d}"`:""} style="transform:rotate(${anim?0:d}deg);transform-origin:100px 100px;transition:transform .9s cubic-bezier(.2,.8,.2,1)"><polygon points="96,100 104,100 100,12" fill="#eef0ff" stroke="#171a38" stroke-width="1.5" stroke-linejoin="round"/></g>`}
-  return s+`<circle cx="100" cy="100" r="8" fill="#eef0ff" stroke="#171a38" stroke-width="2"/>
+  return s+`<line x1="100" y1="10" x2="100" y2="3" stroke="#9aa0d0" stroke-width="1.6"/><text x="100" y="-2" text-anchor="middle" font-size="9.5" font-weight="800" fill="#9aa0d0">${esc(sl[2]||"")}</text>
+  <circle cx="100" cy="100" r="8" fill="#eef0ff" stroke="#171a38" stroke-width="2"/>
   <text x="4" y="114" text-anchor="start" font-size="10.5" font-weight="800" fill="#cfd3ff">${esc(sl[0])}</text>
   <text x="196" y="114" text-anchor="end" font-size="10.5" font-weight="800" fill="#cfd3ff">${esc(sl[1])}</text>
   <text x="100" y="118" text-anchor="middle" font-family="Unbounded" font-size="11" fill="#eef0ff">${c??""}</text>`}
-const dial=(t,g,c,anim)=>`<svg id="dial" viewBox="0 0 200 120">${dialInner(t,g,c,anim)}</svg>`;
+const dial=(t,g,c,anim)=>`<svg id="dial" viewBox="0 -14 200 134">${dialInner(t,g,c,anim)}</svg>`;
 function bindDial(){const s=el("dial");if(!s)return;
-  const mv=e=>{const r=s.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=r.top+r.height*100/120-e.clientY;
+  const mv=e=>{const r=s.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=r.top+r.height*114/134-e.clientY;
     let a=Math.atan2(dy,dx);if(a<0)a=dx<0?Math.PI:0;ui.val=Math.round((1+9*(1-a/Math.PI))*100)/100;s.innerHTML=dialInner(null,ui.val,cen(ui.val))};
-  s.onpointerdown=e=>{s.setPointerCapture(e.pointerId);mv(e);s.onpointermove=mv};s.onpointerup=()=>s.onpointermove=null}
+  // пока палец на шкале, экран замирает: нет прокрутки страницы и сворачивания окна свайпом
+  const lock=on=>{document.documentElement.style.overflow=on?"hidden":"";document.body.style.overflow=on?"hidden":"";swipes(!on)};
+  const up=()=>{s.onpointermove=null;lock(false);swipes(false)};
+  s.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
+  s.onpointerdown=e=>{e.preventDefault();lock(true);s.setPointerCapture(e.pointerId);mv(e);s.onpointermove=mv};
+  s.onpointerup=up;s.onpointercancel=up}
 
 const card=(c,tag="div",x="")=>`<${tag} class="row" ${x}><img src="${esc(c.thumb)}"><div><b>${esc(c.title)}</b><br><small>${esc(c.artist)}</small></div></${tag}>`;
 const clueCard=c=>c?card(c,"a",`href="${c.url?esc(c.url):(c.kind==="albums"?"https://music.youtube.com/browse/":"https://music.youtube.com/watch?v=")+esc(c.id)}" target="_blank"`):"";
@@ -144,14 +153,24 @@ const FD=[["easy","Лёгкая"],["normal","Нормальная"],["hard","С�
 const GENRES=["Поп","Рэп / хип-хоп","R&B / соул","Электроника","Рок / альтернатива","Джаз / блюз","Классика / саундтреки","Фолк / кантри","Латино / мировая / регги"];
 const FAQW=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
   <h3>Суть</h3><p>Ведущему выпадает скрытая зона на шкале. Он выбирает трек или альбом, который в неё попадает. Друг слушает превью (кнопка ▶) и ставит стрелку. Попытка одна.</p>
-  <h3>Очки</h3><p>Зелёная зона: +250. Оранжевая (почти): +175. Мимо: 0.</p>
-  <h3>Режимы</h3><p><b>5 раундов</b>: набрать ${S?S.quota:1000} очков за 5 раундов.</p><p><b>Бесконечный</b>: каждый промах отнимает жизнь, играем пока они не кончатся. Зоны на шкале с каждым раундом сужаются.</p>
+  <h3>Очки</h3><p>Зелёная зона: +250. Оранжевая (две узкие полосы по бокам зелёной, каждая в четверть её ширины): +175. Мимо: 0.</p>
+  <p><b>Идеал:</b> если стрелка ближе чем на 0.1 деления к центру зоны, к очкам добавляется +200 (всего 450).</p>
+  <h3>Режимы</h3><p><b>5 раундов</b>: набрать ${S?S.quota:1000} очков за 5 раундов. Размер зон постоянный и зависит от сложности.</p><p><b>Бесконечный</b>: каждый промах отнимает жизнь, играем пока они не кончатся. Зелёная зона с каждым раундом сужается.</p>
   <h3>Что угадываем</h3><p>Треки или альбомы. У альбома превью играет по всем трекам, листать можно стрелками ‹ ›.</p>
   <h3>Кто загадывает</h3><p><b>Меняемся</b>: первого ведущего выбирает жребий, дальше по очереди. <b>Я</b> или <b>Друг</b>: ведущий всегда один.</p>
-  <h3>Сложность</h3><p><b>5 раундов</b>: чем сложнее, тем уже зоны на шкале (лёгкая / нормальная / сложная).</p>
-  <p><b>Бесконечный</b>: зоны стартуют широкими и каждый раунд сужаются, но не уже минимума, примерно трети от стартовой. Сложность задаёт скорость: к 10-му раунду зелёная зона остаётся около 70% от стартовой на лёгкой, 55% на нормальной и 40% на сложной.</p>
-  <h3>Шкалы</h3><p>Можно выбрать одну или несколько: если несколько, в каждом раунде выпадает случайная, но не одна и та же подряд. «Слабо ↔ Огонь» классическая, с оценкой числом от 1 до 10. На остальных чисел нет, ведущий и друг ориентируются по подписям на концах.</p>
-  <div class="scl">${SCALES.map(([i,l,r])=>`<span>${l} ↔ ${r}</span>`).join("")}</div>
+  <h3>Сложность</h3><p>Задаёт ширину зелёной зоны в % от длины шкалы:</p>
+  <div class="scl" style="grid-template-columns:1.3fr repeat(2,1fr);text-align:right"><span></span><span><b>зелёная</b></span><span><b>оранжевые (с каждой стороны)</b></span>
+    <span style="text-align:left">Лёгкая</span><span>12%</span><span>3%</span>
+    <span style="text-align:left">Нормальная</span><span>8%</span><span>2%</span>
+    <span style="text-align:left">Сложная</span><span>4%</span><span>1%</span></div>
+  <p>В 5 раундах зона постоянная. В бесконечном режиме первый раунд такой же, а дальше зелёная зона сужается каждый раунд: на лёгкой на 0.03 деления, на нормальной на 0.02, на сложной на 0.01 (на сложной шаг меньше, потому что зона и так узкая). Меньше 2.7% шкалы она не станет. В шапке видно, сколько осталось от стартовой зоны.</p>
+  <p>Зелёная зона в % шкалы по раундам бесконечного режима:</p>
+  <div class="scl" style="grid-template-columns:1.3fr repeat(4,1fr);text-align:right"><span></span><span><b>1</b></span><span><b>5</b></span><span><b>10</b></span><span><b>20</b></span>
+    <span style="text-align:left">Лёгкая</span><span>12</span><span>10.7</span><span>9</span><span>5.7</span>
+    <span style="text-align:left">Нормальная</span><span>8</span><span>7.1</span><span>6</span><span>3.8</span>
+    <span style="text-align:left">Сложная</span><span>4</span><span>3.6</span><span>3</span><span>2.7</span></div>
+  <h3>Шкалы</h3><p>Можно выбрать одну или несколько. Если несколько, они выпадают в случайном порядке и не повторяются, пока не выпадут все выбранные. У каждой шкалы три подписи: два края и середина (она написана над шкалой). «Слабо ↔ Огонь» классическая, с оценкой числом от 1 до 10. На остальных чисел нет, ориентируйтесь по подписям.</p>
+  <div class="scl" style="grid-template-columns:1fr">${SCALES.map(([i,l,r,m])=>`<span>${l} · ${m} · ${r}</span>`).join("")}</div>
   <h3>Жизни</h3><p>Только в бесконечном режиме: сколько промахов можно допустить.</p>
   <h3>Таймер</h3><p>Ограничивает время на выбор оценки. Не успел: это промах (0 очков и минус жизнь в бесконечном режиме).</p></div>`;
 const FAQM=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
@@ -176,7 +195,8 @@ let T;const onInput=v=>{ui.q=v;clearTimeout(T);T=setTimeout(async()=>{
 function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,rounds=s.mode==="rounds";
   const nm=id=>esc(s.players.find(p=>p.id===id)?.name||""),word=s.kind==="albums"?"альбом":"трек";
   const top=`<div class="top"><span>${rounds?`Раунд ${s.round}/${s.rounds}`:`Жизни <b>${s.lives}</b>`}</span>${s.timer&&ui.end?`<span id="tm"></span>`:""}<span><b>${s.total}</b>${rounds?` из ${s.quota}`:""} очков</span>${faqB}</div>`;
-  const cl=(s.scale||"classic")==="classic",sl=SC[s.scale]||SC.classic,scl=`<div class="sc">${esc(sl[0])} ↔ ${esc(sl[1])}</div>`;
+  const cl=(s.scale||"classic")==="classic",sl=SC[s.scale]||SC.classic,scl=`<div class="sc">${esc(sl[0])} ↔ ${esc(sl[1])}</div><div class="sc2">${{easy:"лёгкая",normal:"нормальная",hard:"сложная"}[s.diff]||"нормальная"}${rounds?"":` · зона ${s.zpct}%`}</div>`;
+  swipes(!(s.phase==="guess"&&!giver));
   let h;
   if(s.phase==="lobby"){
     const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
@@ -199,16 +219,16 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
   else if(s.phase==="guess")h=top+scl+(giver?`${dial(s.target,null,cen(s.target))}${clueCard(s.clue)}${PL}<p>Друг расставляет стрелку. Попытка одна.</p>`
     :`${clueCard(s.clue)}${PL}${dial(null,ui.val,cen(ui.val))}<p>${cl?"Послушайте и проведите пальцем по шкале, чтобы навести стрелку на оценку от 1 до 10.":`Куда на шкале попадает этот ${word}? Проведите пальцем по шкале.`} Попытка одна.</p><button class="main" id="lock">Зафиксировать</button>`);
   else if(s.phase==="reveal")h=top+scl+`${dial(s.target,s.guess,s.guess==null||!cl?"":n1(s.guess),1)}${clueCard(s.clue)}${PL}${cl?`<p>${s.guess==null?`Время вышло, было ${n1(s.target)}`:`Было ${n1(s.target)}, поставили ${n1(s.guess)}`}</p>`:""}
-    <div class="pts">${s.guess==null?"Время вышло ":s.gained>=250?"В точку! ":s.gained>0?"Почти! ":"Мимо "}${fmt(s.gained)}</div>
+    <div class="pts">${s.guess==null?"Время вышло ":s.perfect?"Идеально! ":s.gained>=250?"В точку! ":s.gained>0?"Почти! ":"Мимо "}${fmt(s.gained)}</div>${s.perfect?`<p>250 за зелёную зону и +200 за попадание ближе чем на 0.1</p>`:""}
     ${!rounds&&s.gained<=0?`<p class="neg">Минус жизнь, осталось ${s.lives}</p>`:""}<button class="main" id="next">${s.over?"Итоги":"Дальше"}</button>`;
-  else{const H=s.history,ex=H.filter(x=>x.gained>=250).length,nr=H.filter(x=>x.gained>0&&x.gained<250).length,ms=H.length-ex-nr,
+  else{const H=s.history,ex=H.filter(x=>x.gained>=250).length,nr=H.filter(x=>x.gained>0&&x.gained<250).length,ms=H.length-ex-nr,pf=H.filter(x=>x.perfect).length,
       bst=H.filter(x=>x.guess!=null&&x.gained>0).sort((a,b)=>Math.abs(a.target-a.guess)-Math.abs(b.target-b.guess))[0];
     h=`<h1>${rounds?(s.total>=s.quota?"Вы на одной волне!":"Пока не на одной волне"):"Жизни закончились"}</h1>
     <div class="bigp">${s.total}${rounds?` <span style="font:600 15px Manrope;color:var(--dim)">из ${s.quota}</span>`:""}</div>
-    ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<p>Лучшая серия: <b>${s.best}</b> · раундов: ${H.length}</p>`}
-    <div class="stats"><div class="stat"><b style="color:var(--teal)">${ex}</b><small>в точку</small></div><div class="stat"><b style="color:var(--amber)">${nr}</b><small>почти</small></div><div class="stat"><b style="color:var(--rose)">${ms}</b><small>мимо</small></div></div>
+    ${rounds?`<div class="pbar2"><i style="width:${Math.min(100,s.total/s.quota*100)}%"></i></div>`:`<div class="stats"><div class="stat"><b>${H.length}</b><small>раундов</small></div><div class="stat"><b>${s.best}</b><small>лучшая серия</small></div><div class="stat"><b>${s.gpct}%</b><small>зона к концу (было ${{easy:12,normal:8,hard:4}[s.diff]||8}%)</small></div></div><p>Сложность: ${{easy:"лёгкая",normal:"нормальная",hard:"сложная"}[s.diff]||""}${H.length?` · средний раунд: <b>${Math.round(s.total/H.length)}</b>`:""}</p>`}
+    <div class="stats">${pf?`<div class="stat"><b style="color:var(--amber)">★ ${pf}</b><small>идеально</small></div>`:""}<div class="stat"><b style="color:var(--teal)">${ex}</b><small>в точку</small></div><div class="stat"><b style="color:var(--amber)">${nr}</b><small>почти</small></div><div class="stat"><b style="color:var(--rose)">${ms}</b><small>мимо</small></div></div>
     ${bst?`<p>Лучший раунд: <b>${esc(bst.title)}</b></p>`:""}
-    ${H.map(x=>{const c=(x.scale||"classic")==="classic",l=SC[x.scale]||SC.classic;return`<div class="hrow"><span class="dot" style="background:${col(x.gained)}"></span><span style="flex:1;min-width:0">${esc(x.title)}<br><small>${esc(x.artist)}${c?"":` · ${esc(l[0])} ↔ ${esc(l[1])}`}</small></span><span style="text-align:right">${c?`${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} `:""}<b>${fmt(x.gained)}</b></span></div>`}).join("")}
+    ${H.map(x=>{const c=(x.scale||"classic")==="classic",l=SC[x.scale]||SC.classic;return`<div class="hrow"><span class="dot" style="background:${col(x.gained)}"></span><span style="flex:1;min-width:0">${x.perfect?"★ ":""}${esc(x.title)}<br><small>${esc(x.artist)}${c?"":` · ${esc(l[0])} ↔ ${esc(l[1])}`}</small></span><span style="text-align:right">${c?`${n1(x.target)}→${x.guess==null?"—":n1(x.guess)} `:""}<b>${fmt(x.gained)}</b></span></div>`}).join("")}
     <button class="main" id="again">Реванш</button><button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   $.innerHTML=h+foot();bindPlayer();bindSnd();
   if(s.phase==="guess"&&!giver)bindDial();
@@ -225,7 +245,7 @@ function draw(){const s=S,host=s.players[0].id===s.me,giver=s.giver===s.me,round
   on("next",()=>act("next",{code}));
   on("again",()=>act("restart",{code}));on("back",menu);on("home",menu);
   if(s.phase==="reveal"){const n=el("nd");if(n)requestAnimationFrame(()=>requestAnimationFrame(()=>n.style.transform=`rotate(${n.dataset.to}deg)`));
-    if(ui.fx!==s.round){ui.fx=s.round;setTimeout(()=>sfx(s.guess==null||s.gained<=0?"miss":s.gained>=250?"exact":"near"),950)}}
+    if(ui.fx!==s.round){ui.fx=s.round;setTimeout(()=>sfx(s.guess==null||s.gained<=0?"miss":s.perfect?"perfect":s.gained>=250?"exact":"near"),950)}}
   tm()}
 
 const CPN={genre:"жанр",decade:"десятилетие",track:"трек"};
@@ -307,7 +327,7 @@ async function enter(c,create,game){clearInterval(poll);const w=setTimeout(()=>n
   try{const s=await api("join",{code:c,create,game},1);code=c;prev="";fails=0;ui={...ui,round:-1,res:[],fx:-1,fxm:null,pend:null,ak:null,q:""};apply(s);poll=setInterval(tick,1500)}
   catch(e){ui.menuErr=e.message;menu()}finally{clearTimeout(w);unnote()}}
 const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",rnd=()=>Array.from({length:5},()=>ALPHA[Math.random()*ALPHA.length|0]).join("");
-function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();
+function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();swipes(true);
   $.innerHTML=`<h1>Fast Games</h1><p>Мини-игры для двоих прямо в Telegram</p>
     <div class="game" id="gm"><div class="gi">🎵</div><div><b>Музыка</b><br><small>Игры про треки и альбомы</small></div></div>
     <div class="game soon"><div class="gi">🎲</div><div><b>Coming soon</b><br><small>Новые категории уже на подходе</small></div></div>
