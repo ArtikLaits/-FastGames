@@ -57,7 +57,7 @@ def load(code):
     if not rows:
         return None
     d = rows[0]["data"]
-    return {**(mblank if d.get("game") == "match" else blank)(code), **d}
+    return {**{"match": mblank, "album": ablank}.get(d.get("game"), blank)(code), **d}
 
 
 _clean = 0
@@ -137,7 +137,7 @@ def room_for(code, uid):
 
 
 def view(r, uid):
-    return mview(r, uid) if r.get("game") == "match" else wview(r, uid)
+    return {"match": mview, "album": aview}.get(r.get("game"), wview)(r, uid)
 
 
 def wview(r, uid):
@@ -168,6 +168,8 @@ def finish(r, g):
 
 def expire(r) -> bool:
     """Проверка таймера: вызывается при каждом опросе состояния и при ходах."""
+    if r.get("game") == "album":
+        return False
     if r.get("game") == "match":
         return m_expire(r)
     if r["deadline"] and r["phase"] == "guess" and time.time() > r["deadline"] + GRACE:
@@ -187,6 +189,7 @@ class StartIn(Code):
     scales: list[str] = ["classic"]
     roles: str = "swap"
     groups: list[str] = []  # «Совпадение»: выбранные группы тем
+    album: dict = {}  # «Топ альбома»: выбранный альбом
     timer: int = 0
     lives: int = 3
 
@@ -208,7 +211,7 @@ def join(b: JoinIn, x_init: str = Header("")):
     if not r:
         if not b.create:
             raise HTTPException(404, "Комната с таким кодом не найдена")
-        r = mblank(code) if b.game == "match" else blank(code)
+        r = {"match": mblank, "album": ablank}.get(b.game, blank)(code)
         cleanup()
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
@@ -244,6 +247,10 @@ def start(b: StartIn, x_init: str = Header("")):
         raise HTTPException(400, "Начать может создатель комнаты, когда зашёл друг")
     if r.get("game") == "match":
         m_start(b, r)
+        save(r)
+        return view(r, u["id"])
+    if r.get("game") == "album":
+        a_start(b, r)
         save(r)
         return view(r, u["id"])
     r["mode"] = "endless" if b.mode == "endless" else "rounds"
@@ -290,6 +297,8 @@ def guess(b: GuessIn, x_init: str = Header("")):
 def nxt(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
+    if r.get("game") == "album":
+        return view(r, u["id"])
     if r.get("game") == "match":
         if r["phase"] == "summary":
             if r["over"]:
@@ -311,7 +320,10 @@ def nxt(b: Code, x_init: str = Header("")):
 def restart(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
-    if r["phase"] == "finished" and r.get("game") == "match":
+    if r["phase"] == "finished" and r.get("game") == "album":  # тот же альбом и режим, новая партия
+        a_begin(r)
+        save(r)
+    elif r["phase"] == "finished" and r.get("game") == "match":
         keep = {k: r[k] for k in ("players", "mode", "timer", "groups", "lives_max")}
         r.update(mblank(r["code"]), **keep)
         r["lives"] = r["lives_max"]
@@ -704,6 +716,256 @@ def m_vote(b: VoteIn, x_init: str = Header("")):
     elif r["rpts"] <= 0 or len(r["votes"]) == 2:  # без очков идём дальше без риска, иначе нужно согласие обоих
         m_advance(r)
     save(r)
+    return view(r, u["id"])
+
+
+# ---------- «Топ альбома»: турнир треков и личные топы ----------
+A_MAX = 64  # предохранитель: в турнир идут все треки альбома, но не больше 64 (сетка 6 кругов)
+A_STALE = 900  # ссылки на превью Deezer живут недолго: старше 15 минут обновляем перед выдачей
+
+
+def ablank(code):
+    return dict(code=code, game="album", players=[], mode="bracket", phase="lobby", gid=0, album=None, tracks=[], ts=0, total_n=0,
+                bracket=[], cur=None, votes={}, locks={}, clash=None, clashes=0, last=None, champ=None,
+                tops={}, done={}, over=False, round=0)
+
+
+def make_bracket(n):
+    """Сетка на выбывание. Если треков не степень двойки, лишние места «бесплатные»: трек проходит дальше без пары."""
+    size = 2
+    while size < n:
+        size *= 2
+    order = list(range(n))
+    random.shuffle(order)
+    pairs = size // 2
+    byes = set(random.sample(range(pairs), size - n))  # не больше одного «бая» на пару, поэтому byes < pairs
+    it = iter(order)
+    first = []
+    for j in range(pairs):
+        a = next(it)
+        if j in byes:
+            first.append([a, None, a])
+        else:
+            first.append([a, next(it), None])
+    br = [first]
+    while len(br[-1]) > 1:
+        br.append([[None, None, None] for _ in range(len(br[-1]) // 2)])
+    a_propagate(br)
+    return br
+
+
+def a_propagate(br):
+    for ri in range(1, len(br)):
+        for j, m in enumerate(br[ri]):
+            m[0], m[1] = br[ri - 1][2 * j][2], br[ri - 1][2 * j + 1][2]
+
+
+def a_begin(r):
+    """Новая партия на уже выбранном альбоме."""
+    n = len(r["tracks"])
+    r.update(gid=r["gid"] + 1, bracket=[], cur=None, votes={}, locks={}, clash=None, clashes=0, last=None, champ=None, tops={}, done={}, over=False, round=0)
+    if r["mode"] == "bracket":
+        r["bracket"] = make_bracket(n)
+        r["phase"] = "bracket"
+    else:
+        r["phase"] = "rank"
+
+
+def a_start(b, r):
+    r["mode"] = "top" if b.mode == "top" else "bracket"
+    al = {k: str(b.album.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "url")}
+    if not al["title"]:
+        raise HTTPException(400, "Выберите альбом из результатов поиска")
+    al["kind"] = "albums"
+    found = find_previews(al)
+    if len(found) < 2:
+        raise HTTPException(400, "Для этого альбома не нашлось превью треков, выберите другой")
+    keep = sorted(random.sample(range(len(found)), A_MAX)) if len(found) > A_MAX else list(range(len(found)))
+    r.update(album=al, total_n=len(found), ts=time.time(),
+             tracks=[dict(i=k, title=found[x]["title"][:120], url=found[x]["url"]) for k, x in enumerate(keep)])
+    a_begin(r)
+
+
+def a_urls(r):
+    """Треки с актуальными ссылками на превью."""
+    if time.time() - r["ts"] > A_STALE:
+        try:
+            fresh = find_previews(r["album"])
+        except Exception:
+            fresh = []
+        byt = {re.sub(r"\W+", "", f["title"].lower()): f["url"] for f in fresh}
+        for k, t in enumerate(r["tracks"]):
+            u = byt.get(re.sub(r"\W+", "", t["title"].lower())) or (fresh[k]["url"] if len(fresh) > k and fresh[k]["title"] == t["title"] else None)
+            if u:
+                t["url"] = u
+        r["ts"] = time.time()
+        save(r)
+    return r["tracks"]
+
+
+def a_room(code, uid):
+    r = room_for(code, uid)
+    if r.get("game") != "album":
+        raise HTTPException(400, "Эта комната для другой игры")
+    return r
+
+
+def a_open_matches(r):
+    return [[ri, j] for ri, rd in enumerate(r["bracket"]) for j, m in enumerate(rd) if m[0] is not None and m[1] is not None and m[2] is None]
+
+
+def a_compare(r):
+    """Сравнение двух топов: схожесть по сумме смещений мест (чем меньше смещение, тем больше схожесть)."""
+    ids = [p["id"] for p in r["players"]]
+    ta, tb = r["tops"][ids[0]], r["tops"][ids[1]]
+    n = len(ta)
+    pa, pb = {t: k for k, t in enumerate(ta)}, {t: k for k, t in enumerate(tb)}
+    diff = sum(abs(pa[t] - pb[t]) for t in range(n))
+    worst = max(1, n * n // 2)  # наибольшая возможная сумма смещений (полностью обратные топы)
+    gaps = sorted(range(n), key=lambda t: (-abs(pa[t] - pb[t]), pa[t] + pb[t]))
+    both = sorted(range(n), key=lambda t: (pa[t] + pb[t], min(pa[t], pb[t])))
+    return dict(sim=round(100 * (1 - diff / worst)), same=sum(pa[t] == pb[t] for t in range(n)),
+                top3=len(set(ta[:3]) & set(tb[:3])), gaps=[dict(i=t, a=pa[t] + 1, b=pb[t] + 1) for t in gaps[:3] if pa[t] != pb[t]],
+                best=both[0])
+
+
+def aview(r, uid):
+    keys = ("code", "game", "players", "mode", "phase", "gid", "album", "bracket", "cur", "clashes", "clash", "last", "champ", "over", "total_n")
+    v = {k: r[k] for k in keys}
+    decided = sum(m[2] is not None and m[1] is not None for rd in r["bracket"] for m in rd)
+    fr = [p["id"] for p in r["players"] if p["id"] != uid]
+    v.update(me=uid, link=APP_LINK, kind="albums", round=r["gid"] * 1000 + decided + (1 if r["cur"] else 0),
+             tracks=[dict(i=t["i"], title=t["title"]) for t in r["tracks"]],
+             my_pick=r["votes"].get(uid), my_lock=bool(r["locks"].get(uid)), fr_lock=any(r["locks"].get(x) for x in fr),
+             my_top=r["tops"].get(uid), my_done=bool(r["done"].get(uid)), fr_done=any(r["done"].get(x) for x in fr),
+             open=a_open_matches(r) if r["phase"] == "bracket" else [])
+    if r["phase"] == "finished" and r["mode"] == "top":
+        v["tops"] = r["tops"]
+        v["cmp"] = a_compare(r)
+    return v
+
+
+class OpenIn(Code):
+    r: int
+    j: int
+
+
+class APickIn(Code):
+    pick: int
+
+
+class TopIn(Code):
+    order: list[int]
+
+
+@app.get("/api/a/tracks")
+def a_tracks(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(code, u["id"])
+    if not r["tracks"]:
+        raise HTTPException(400, "Альбом ещё не выбран")
+    return [dict(i=t["i"], title=t["title"], url=t["url"]) for t in a_urls(r)]
+
+
+@app.post("/api/a/open")
+def a_open(b: OpenIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] != "bracket" or r["players"][0]["id"] != u["id"]:
+        raise HTTPException(400, "Батл открывает ведущий комнаты")
+    if [b.r, b.j] not in a_open_matches(r):
+        raise HTTPException(400, "Этот батл сейчас недоступен")
+    r.update(phase="vote", cur=[b.r, b.j], votes={}, locks={}, clash=None, clashes=0, last=None)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/back")
+def a_back(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] == "vote":
+        r.update(phase="bracket", cur=None, votes={}, locks={}, clash=None, clashes=0)
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/vote")
+def a_vote(b: APickIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] != "vote":
+        raise HTTPException(400, "Сейчас не голосуем")
+    m = r["bracket"][r["cur"][0]][r["cur"][1]]
+    if b.pick not in (m[0], m[1]):
+        raise HTTPException(400, "Выберите один из двух треков")
+    r["votes"][u["id"]] = b.pick
+    r["locks"][u["id"]] = False  # смена выбора снимает подтверждение
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/lock")
+def a_lock(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] != "vote" or r["votes"].get(u["id"]) is None:
+        raise HTTPException(400, "Сначала выберите трек")
+    r["locks"][u["id"]] = True
+    ids = [p["id"] for p in r["players"]]
+    if all(r["locks"].get(i) for i in ids):
+        va, vb = [r["votes"][i] for i in ids]
+        ri, j = r["cur"]
+        if va == vb:  # выбрали одно и то же: трек проходит дальше
+            m = r["bracket"][ri][j]
+            m[2] = va
+            a_propagate(r["bracket"])
+            r.update(last=dict(r=ri, j=j, w=va, l=m[1] if m[0] == va else m[0]), cur=None, votes={}, locks={}, clash=None, clashes=0)
+            if ri == len(r["bracket"]) - 1:
+                r.update(champ=va, phase="finished", over=True)
+            else:
+                r["phase"] = "bracket"
+        else:  # разошлись: показываем оба выбора и голосуем заново, попыток без ограничения
+            r.update(clash={i: p for i, p in zip(ids, (va, vb))}, clashes=r["clashes"] + 1, votes={}, locks={})
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/top")
+def a_top(b: TopIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] != "rank":
+        raise HTTPException(400, "Сейчас не расставляем топ")
+    if sorted(b.order) != list(range(len(r["tracks"]))):
+        raise HTTPException(400, "Нужно расставить все треки")
+    r["tops"][u["id"]] = b.order
+    r["done"][u["id"]] = True
+    if all(r["done"].get(p["id"]) for p in r["players"]):
+        r.update(phase="finished", over=True)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/untop")
+def a_untop(b: Code, x_init: str = Header("")):
+    """Передумал: вернуть свой топ на редактирование, пока друг не закончил."""
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] == "rank":
+        r["done"][u["id"]] = False
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/a/new")
+def a_new(b: Code, x_init: str = Header("")):
+    """Другой альбом: возвращаемся в лобби."""
+    u = auth(x_init)
+    r = a_room(b.code, u["id"])
+    if r["phase"] == "finished" and r["players"][0]["id"] == u["id"]:
+        r.update(ablank(r["code"]), players=r["players"], gid=r["gid"])
+        save(r)
     return view(r, u["id"])
 
 
