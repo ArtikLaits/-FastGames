@@ -69,6 +69,30 @@ input[type=range]{flex:1;width:auto;margin:0;padding:0;background:none;accent-co
 .mm{color:var(--amber)}
 .sc2{text-align:center;color:var(--dim);font-size:12px;margin:-4px 0 8px}
 html,body{overscroll-behavior:none}
+.alb{display:flex;gap:12px;align-items:center;background:var(--panel);padding:8px;border-radius:12px;margin:8px 0}
+.alb img{width:44px;height:44px;border-radius:6px;object-fit:cover;background:#2d3363;flex:none}.alb b{display:block;font-size:15px}
+.note{background:var(--panel);border-radius:12px;padding:10px 12px;margin:8px 0;font-size:14px}.note.warn{border:1px solid var(--amber)}
+.vs{display:grid;gap:10px;margin:12px 0}
+.vc{display:flex;gap:12px;align-items:center;background:var(--panel);border:2px solid #3a4080;border-radius:16px;padding:14px;cursor:pointer}
+.vc.on{border-color:var(--teal);background:#1f3a52}.vc b{flex:1;min-width:0;font:700 16px/1.3 Manrope;word-break:break-word}.vc .pbtn{width:46px;height:46px}
+.tr{display:flex;gap:8px;align-items:center;background:var(--panel);border-radius:12px;padding:8px 10px;margin:6px 0}
+.tr .n{flex:none;width:26px;font:700 14px Unbounded,Manrope;color:var(--amber);text-align:center}
+.tr .t{flex:1;min-width:0;font-size:14.5px;word-break:break-word}.tr .pbtn{width:34px;height:34px;font-size:13px}.tr .pa{width:32px;height:32px;font-size:18px}
+.tr.pool{cursor:pointer}
+.champ{background:var(--panel);border:1px solid var(--amber);border-radius:16px;padding:18px;text-align:center;margin:10px 0}.champ b{display:block;font:700 20px/1.3 Unbounded,Manrope;margin:6px 0}
+.bkw{overflow-x:auto;margin:8px -16px;padding:4px 16px 12px;-webkit-overflow-scrolling:touch}
+.bkh{display:flex;width:max-content;margin-bottom:2px}.bkh span{width:150px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
+.bk{display:flex;width:max-content}.nd{display:flex;align-items:center}
+.ch{display:flex;flex-direction:column;position:relative;margin-right:18px}
+.ch::before{content:"";position:absolute;right:-9px;top:25%;bottom:25%;border-right:2px solid #3a4080}
+.mt{position:relative;width:132px;border:1.5px solid #3a4080;border-radius:8px;background:var(--panel);margin:5px 0;font-size:12px}
+.ch>.nd>.mt::after{content:"";position:absolute;left:100%;top:50%;width:9px;border-top:2px solid #3a4080}
+.ch+.mt::before{content:"";position:absolute;right:100%;top:50%;width:9px;border-top:2px solid #3a4080}
+.sl{padding:6px 8px;height:28px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sl+.sl{border-top:1px solid #3a4080}
+.mt.op{border-color:var(--teal);box-shadow:0 0 0 3px rgba(63,208,201,.22)}.mt.op.cl{cursor:pointer}
+.sl.w{color:var(--teal);font-weight:800}.sl.l{opacity:.4;text-decoration:line-through}.sl.u{color:var(--dim);font-style:italic}
+.cmp{display:grid;grid-template-columns:24px 1fr 1fr;gap:4px 6px;font-size:13px;align-items:center;margin-top:6px}.cmp .h{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
+.cmp .c{background:var(--panel);border-radius:8px;padding:6px 8px;word-break:break-word}.cmp .c.same{background:#1f4a4a;color:var(--teal)}
 </style></head><body><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();try{tg?.setHeaderColor("#171a38");tg?.setBackgroundColor("#171a38")}catch(e){}
 const swipes=on=>{try{on?tg?.enableVerticalSwipes?.():tg?.disableVerticalSwipes?.()}catch(e){}};
@@ -147,7 +171,7 @@ function bindPlayer(){const b=el("pl");if(!b)return;b.innerHTML=plHtml();
 au.onplay=()=>{pv.state="play";bindPlayer()};au.onpause=()=>{pv.state="idle";bindPlayer()};
 au.onended=()=>{if(pv.items&&pv.idx+1<pv.items.length)playAt(pv.idx+1);else{pv.state="idle";bindPlayer()}};
 au.ontimeupdate=()=>{const p=el("pbar");if(p&&au.duration)p.style.width=au.currentTime/au.duration*100+"%"};
-const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAttribute("src")};
+const resetPlayer=()=>{pv={items:null,idx:0,state:"idle"};au.pause();au.removeAttribute("src");ap.cur=-1;ap.playing=false};
 
 const segc=(k,o,n)=>`<div class="seg" style="--n:${n||o.length}">${o.map(([v,l])=>`<button class="chip ${ui[k]===v?"on":""}" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>`;
 const FD=[["easy","Лёгкая"],["normal","Нормальная"],["hard","Сложная"]];
@@ -185,7 +209,7 @@ const FAQM=()=>`<div class="sh"><div class="shh"><b>Как играть</b><butt
   <h3>Темы</h3><p>Можно выбрать одну или несколько групп. Тема не повторяется, пока не кончатся все выбранные.</p>
   <h3>Таймер</h3><p>Ограничивает время на выбор трека в каждой попытке. Не успел: попытка без трека.</p></div>`;
 function faq(){if(el("sheet"))return;const d=document.createElement("div");d.id="sheet";d.className="sheet";
-  d.innerHTML=S&&S.game==="match"?FAQM():FAQW();
+  d.innerHTML=S&&S.game==="match"?FAQM():S&&S.game==="album"?FAQA():FAQW();
   d.onclick=e=>{if(e.target===d||e.target.id==="shx")d.remove()};document.body.appendChild(d)}
 const faqB=`<button class="faqb" id="faq">?</button>`;
 
@@ -314,16 +338,126 @@ function drawM(){const s=S,host=s.players[0].id===s.me,rounds=s.mode==="rounds",
   if(s.phase==="finished")ui.fxm=null;
   tm()}
 
+// ---------- «Топ альбома» ----------
+let ap={items:null,cur:-1,playing:false,gid:-1};
+const apRefresh=()=>document.querySelectorAll("[data-pl]").forEach(b=>b.textContent=ap.cur===+b.dataset.pl&&ap.playing?"❚❚":"▶");
+au.addEventListener("play",()=>{ap.playing=true;apRefresh()});au.addEventListener("pause",()=>{ap.playing=false;apRefresh()});au.addEventListener("ended",()=>{ap.playing=false;apRefresh()});
+const apFail=()=>{ap.playing=false;ap.cur=-1;apRefresh();note("Не удалось воспроизвести превью");setTimeout(unnote,2500)};
+async function apPlay(i){
+  if(ap.cur===i&&ap.playing){au.pause();return}
+  if(!ap.items||ap.gid!==S.gid){ap.items=null;try{ap.items=await api("a/tracks?code="+code);ap.gid=S.gid}catch(e){return apFail()}}
+  let t=ap.items.find(x=>x.i===i);if(!t)return apFail();
+  au.pause();ap.cur=i;au.src=t.url;
+  au.play().catch(async()=>{try{ap.items=await api("a/tracks?code="+code);t=ap.items.find(x=>x.i===i);au.src=t.url;await au.play()}catch(e){apFail()}})}
+const FAQA=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
+  <h3>Суть</h3><p>Выбираем альбом, слушаем превью его треков и решаем вместе, какие из них лучше. Очков нет: это разговор о вкусе.</p>
+  <h3>Турнир</h3><p>Ведущий комнаты выбирает альбом. Сетка на выбывание строится под число треков альбома: в ней участвуют все треки, расставленные случайно. Если треков не 2, 4, 8, 16 и так далее, часть треков в первом круге проходит дальше без пары.</p>
+  <p>Ведущий нажимает на любой подсвеченный батл, и оба игрока видят два трека. Слушайте их кнопкой ▶, тапните трек получше и подтвердите выбор. Дальше проходит только тот трек, который выбрали оба. Если выборы разошлись, мы покажем, кто что выбрал, и вы голосуете заново, попыток сколько угодно. Выбор друга скрыт, пока вы оба не подтвердили. До подтверждения выбор можно поменять. Побеждает последний оставшийся трек.</p>
+  <h3>Свой топ</h3><p>Каждый отдельно расставляет все треки альбома от лучшего к худшему: тапайте треки по порядку, ↑ и ↓ меняют порядок, ✕ возвращает трек обратно. Пока друг не закончил, свой топ можно изменить. Когда оба нажали «Готово», показываем оба топа рядом и сравниваем.</p>
+  <h3>Сравнение топов</h3><p><b>Схожесть</b>: 100% значит одинаковые топы, 0% полностью противоположные. Считается по тому, насколько места одних и тех же треков отличаются в ваших топах. «На тех же местах» это треки, стоящие у обоих на одной позиции. Ещё показываем общих любимчиков, общие треки в топ-3 и треки, по которым вы разошлись сильнее всего.</p>
+  <h3>Превью</h3><p>Фрагменты берутся из Deezer или iTunes. Если для альбома нет превью, выберите другой.</p></div>`;
+const RN={8:"1/8 финала",4:"1/4 финала",2:"Полуфинал",1:"Финал"};
+function bracketHtml(s,ro){const B=s.bracket,T=s.tracks,host=s.players[0].id===s.me,op=new Set(s.open.map(x=>x.join("-"))),t=i=>esc(T[i]?.title||"?");
+  const sl=(i,m,ri,k)=>{const w=m[2];if(i==null)return`<div class="sl u">${ri===0?"без пары":"ждём…"}</div>`;return`<div class="sl ${w==null?"":w===i?"w":"l"}" title="${t(i)}">${w===i?"✓ ":""}${t(i)}</div>`};
+  const mt=(ri,j)=>{const m=B[ri][j],o=op.has(ri+"-"+j);return`<div class="mt ${o?"op":""} ${o&&host&&!ro?"cl":""}" ${o&&host&&!ro?`data-r="${ri}" data-j="${j}"`:""}>${sl(m[0],m,ri)}${sl(m[1],m,ri)}</div>`};
+  const node=(ri,j)=>`<div class="nd">${ri>0?`<div class="ch">${node(ri-1,2*j)}${node(ri-1,2*j+1)}</div>`:""}${mt(ri,j)}</div>`;
+  return`<div class="bkw"><div class="bkh">${B.map(r=>`<span>${RN[r.length]||""}</span>`).join("")}</div><div class="bk">${node(B.length-1,0)}</div></div>`}
+function reconA(s){const p=ui.apend;if(!p)return;
+  if(s.phase==="vote"&&!p.top&&p.k===s.round+"/"+s.clashes){
+    if(Date.now()-p.t<3000)return;p.t=Date.now();
+    if(s.my_pick!==p.pick)api("a/vote",{code,pick:p.pick}).then(()=>p.lock&&api("a/lock",{code})).catch(()=>{});
+    else if(p.lock&&!s.my_lock)api("a/lock",{code}).catch(()=>{});
+    else ui.apend=null}
+  else if(s.phase==="rank"&&p.top){if(s.my_done)ui.apend=null;else if(Date.now()-p.t>=3000){p.t=Date.now();api("a/top",{code,order:p.top}).catch(()=>{})}}  // оба нажали одновременно и одно действие потерялось
+  else ui.apend=null}
+function drawA(){const s=S,host=s.players[0].id===s.me,T=s.tracks,t=i=>esc(T[i]?.title||"?"),mi=s.players.findIndex(p=>p.id===s.me),fr=s.players[1-mi]||{id:"",name:""},nm=id=>esc(s.players.find(p=>p.id===id)?.name||"");
+  const AN={bracket:"Турнир",top:"Свой топ"};ui.amode=ui.amode||"bracket";
+  const albc=a=>a?`<div class="alb"><img src="${esc(a.thumb)}"><div style="min-width:0"><b>${esc(a.title)}</b><small>${esc(a.artist)}</small></div></div>`:"";
+  const top=`<div class="top"><span>${AN[s.mode]}</span><span>${s.total_n>T.length?`${T.length} из ${s.total_n} треков`:`${T.length} треков`}</span>${faqB}</div>`;
+  const pb=i=>`<button class="pbtn" data-pl="${i}">▶</button>`;
+  const btns=`<button class="main" id="again">Ещё раз, тот же альбом</button>${host?`<button class="sec" id="anew" style="margin-top:8px">Другой альбом</button>`:""}<button class="sec" id="home" style="margin-top:8px">В меню</button>`;
+  let h;
+  if(s.phase==="lobby"){
+    const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
+    const hd=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span>${faqB}</div>`;
+    if(!host)h=hd+`<h1>Топ альбома</h1><div class="plr">${pl}</div><p>Ждём, пока ${nm(s.players[0].id)} выберет альбом и режим.</p>`;
+    else h=hd+`<h1>Топ альбома</h1><div class="plr">${pl}</div>
+      <div class="lbl">Режим</div><div class="seg">${[["bracket","Турнир"],["top","Свой топ"]].map(([v,l])=>`<button class="chip ${ui.amode===v?"on":""}" data-am="${v}">${l}</button>`).join("")}</div>
+      <p style="font-size:14px">${ui.amode==="bracket"?"Треки альбома встают в сетку, в каждом батле вы вдвоём выбираете трек получше. Дальше проходит только трек, который выбрали оба.":"Каждый расставляет треки альбома в свой топ, потом сравниваем."}</p>
+      <div class="lbl">Альбом</div>
+      ${ui.alb?`${albc(ui.alb)}<button class="sec" id="altc">Выбрать другой</button>`:`<input id="q" placeholder="Название альбома или исполнитель" value="${esc(ui.q||"")}" oninput="onInput(this.value)" autocomplete="off"><div id="res">${resHtml()}</div>`}
+      <div class="acts">${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}<button class="main" id="start" ${s.players.length<2||!ui.alb||ui.abusy?"disabled":""}>${ui.abusy?"Загружаю альбом…":"Начать"}</button></div>`}
+  else if(s.phase==="bracket"){
+    h=top+albc(s.album)+(s.last?`<div class="note">✓ Дальше проходит <b>${t(s.last.w)}</b> <small>(против «${t(s.last.l)}»)</small></div>`:"")
+      +`<p>${host?"Нажмите на любой подсвеченный батл, чтобы открыть его для обоих.":`Батлы открывает ${nm(s.players[0].id)}.`}</p>`+bracketHtml(s)}
+  else if(s.phase==="vote"){
+    const m=s.bracket[s.cur[0]][s.cur[1]],pk=ui.apick??s.my_pick,lk=s.my_lock||ui.alock;
+    h=top+`<div class="theme"><small>${RN[s.bracket[s.cur[0]].length]||""}</small><b>Какой трек лучше?</b></div>`
+      +(s.clash?`<div class="note warn">Выборы разошлись: вы выбрали <b>${t(s.clash[s.me])}</b>, ${esc(fr.name)} выбрал(а) <b>${t(s.clash[fr.id])}</b>. Обсудите и выберите снова.</div>`:"")
+      +`<div class="vs">${[m[0],m[1]].map(i=>`<div class="vc ${pk===i?"on":""}" data-v="${i}">${pb(i)}<b>${t(i)}</b></div>`).join("")}</div>
+      <p>Слушайте оба (▶) и тапните тот, что лучше. Дальше проходит только трек, который выбрали оба.</p>
+      <div class="plr"><span class="pch ${pk==null?"wait":""}">${lk?"✓ Вы подтвердили":pk!=null?"Вы выбрали, подтвердите":"Вы не выбрали"}</span><span class="pch ${s.fr_lock?"":"wait"}">${s.fr_lock?`✓ ${esc(fr.name)}: подтвердил(а)`:`${esc(fr.name)}: ещё думает`}</span></div>
+      <button class="main" id="alock" ${pk==null||lk?"disabled":""}>${lk?"Ждём друга…":"Подтвердить выбор"}</button><button class="sec" id="aback" style="margin-top:8px">‹ К сетке</button>`}
+  else if(s.phase==="rank"){
+    if(ui.tkey!==s.gid){ui.tkey=s.gid;ui.top=s.my_top?[...s.my_top]:[]}
+    const tp=ui.top,pool=T.map(x=>x.i).filter(i=>!tp.includes(i)),dn=s.my_done;
+    h=top+albc(s.album)+`<div class="plr"><span class="pch ${dn?"":"wait"}">${dn?"✓ Вы готовы":`Расставлено ${tp.length} из ${T.length}`}</span><span class="pch ${s.fr_done?"":"wait"}">${s.fr_done?`✓ ${esc(fr.name)} готов(а)`:`${esc(fr.name)} расставляет`}</span></div>`
+      +(dn?`<p>Ждём друга. Пока он не закончил, свой топ можно изменить.</p>`:`<p>Тапайте треки по порядку: сначала самый любимый, потом следующий. Порядок можно менять стрелками.</p>`)
+      +`<div class="lbl">Ваш топ</div>`+(tp.length?tp.map((i,k)=>`<div class="tr"><span class="n">${k+1}</span>${pb(i)}<span class="t">${t(i)}</span>${dn?"":`<button class="pa" data-mv="${k}" data-d="-1" ${k===0?"disabled":""}>↑</button><button class="pa" data-mv="${k}" data-d="1" ${k===tp.length-1?"disabled":""}>↓</button><button class="pa" data-rm="${k}">✕</button>`}</div>`).join(""):`<p>Пока пусто</p>`)
+      +(pool.length&&!dn?`<div class="lbl">Осталось (${pool.length})</div>`+pool.map(i=>`<div class="tr pool" data-add="${i}">${pb(i)}<span class="t">${t(i)}</span><small>+ в топ</small></div>`).join(""):"")
+      +(dn?`<button class="sec" id="untop" style="margin-top:12px">Изменить свой топ</button>`:`<button class="main" id="topok" ${pool.length?"disabled":""}>${pool.length?`Осталось расставить: ${pool.length}`:"Готово"}</button>`)}
+  else if(s.mode==="bracket"){
+    const fm=s.bracket[s.bracket.length-1][0],ru=fm[0]===s.champ?fm[1]:fm[0];
+    h=`<h1>Лучший трек</h1><div class="champ"><div style="font-size:42px">🏆</div><b>${t(s.champ)}</b><small>${esc(s.album.title)} · ${esc(s.album.artist)}</small></div><div class="tr">${pb(s.champ)}<span class="t">Послушать победителя</span></div>
+      ${ru!=null?`<p>Финалист: <b>${t(ru)}</b></p>`:""}`+bracketHtml(s,1)+btns}
+  else{const c=s.cmp,mine=s.tops[s.me],th=s.tops[fr.id],mp=g=>mi===0?g.a:g.b,tp=g=>mi===0?g.b:g.a;
+    h=`<h1>Сравнение топов</h1>${albc(s.album)}<div class="bigp">${c.sim}%</div><p style="margin-top:0">схожесть ваших топов</p>
+      <div class="stats"><div class="stat"><b>${c.same}</b><small>на тех же местах</small></div><div class="stat"><b>${c.top3}/3</b><small>общих в топ-3</small></div></div>
+      <p>Общий любимчик: <b>${t(c.best)}</b></p>
+      ${c.gaps.length?`<div class="lbl">Сильнее всего разошлись</div>`+c.gaps.map(g=>`<div class="hrow"><span style="flex:1;min-width:0">${t(g.i)}</span><span style="text-align:right;white-space:nowrap">вы №${mp(g)} · ${esc(fr.name)} №${tp(g)}</span></div>`).join(""):""}
+      <div class="lbl">Топы рядом</div><div class="cmp"><span></span><span class="h">Вы</span><span class="h">${esc(fr.name)}</span>${mine.map((a,k)=>`<span class="h">${k+1}</span><span class="c ${a===th[k]?"same":""}">${t(a)}</span><span class="c ${a===th[k]?"same":""}">${t(th[k])}</span>`).join("")}</div>`+btns}
+  const hadq=document.activeElement&&document.activeElement.id==="q";
+  $.innerHTML=h+foot();bindSnd();
+  if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}
+  const on=(i,f)=>el(i)&&(el(i).onclick=f),Q=sel=>document.querySelectorAll(sel);
+  on("faq",faq);on("back",menu);on("home",menu);
+  on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;
+    tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Сыграем в Топ альбома?")):navigator.clipboard.writeText(l)});
+  Q(".chip[data-am]").forEach(o=>o.onclick=()=>{ui.amode=o.dataset.am;drawA()});
+  on("res",e=>{const r=e.target.closest("[data-i]");if(r){ui.alb=ui.res[+r.dataset.i];ui.res=[];ui.q="";drawA()}});
+  on("altc",()=>{ui.alb=null;drawA()});
+  on("start",()=>{ui.abusy=true;drawA();api("start",{code,mode:ui.amode,album:ui.alb}).catch(e=>alert(e.message)).finally(()=>{ui.abusy=false;prev="";tick()})});
+  Q(".mt[data-r]").forEach(o=>o.onclick=()=>act("a/open",{code,r:+o.dataset.r,j:+o.dataset.j}));
+  const key=s.round+"/"+s.clashes;
+  Q(".vc[data-v]").forEach(o=>o.onclick=()=>{const i=+o.dataset.v;ui.apick=i;ui.alock=false;ui.apend={k:key,pick:i,lock:false,t:Date.now()};drawA();api("a/vote",{code,pick:i}).then(()=>{prev="";tick()}).catch(e=>alert(e.message))});
+  on("alock",()=>{const pk=ui.apick??s.my_pick;sfx("lock");ui.alock=true;ui.apend={k:key,pick:pk,lock:true,t:Date.now()};drawA();api("a/lock",{code}).then(()=>{prev="";tick()}).catch(e=>alert(e.message))});
+  on("aback",()=>act("a/back",{code}));
+  Q("[data-add]").forEach(o=>o.onclick=()=>{ui.top.push(+o.dataset.add);drawA()});
+  Q("[data-rm]").forEach(o=>o.onclick=e=>{e.stopPropagation();ui.top.splice(+o.dataset.rm,1);drawA()});
+  Q("[data-mv]").forEach(o=>o.onclick=e=>{e.stopPropagation();const k=+o.dataset.mv,d=+o.dataset.d,a=ui.top;[a[k],a[k+d]]=[a[k+d],a[k]];drawA()});
+  on("topok",()=>{sfx("lock");ui.apend={top:[...ui.top],t:Date.now()};act("a/top",{code,order:ui.top})});
+  on("untop",()=>act("a/untop",{code}));
+  on("again",()=>act("restart",{code}));
+  on("anew",()=>{ui.alb=null;ui.res=[];ui.q="";act("a/new",{code})});
+  Q("[data-pl]").forEach(b=>b.onclick=e=>{e.stopPropagation();apPlay(+b.dataset.pl)});
+  apRefresh();
+  const w=document.querySelector(".bkw");if(w){w.scrollLeft=ui.bkx||0;w.onscroll=()=>ui.bkx=w.scrollLeft}
+  const lk=s.last?`${s.gid}-${s.last.r}-${s.last.j}`:"";
+  if(s.phase==="bracket"&&lk&&ui.afx!==lk){ui.afx=lk;sfx("exact")}
+  if(s.phase==="finished"&&ui.afx!==s.gid+"f"){ui.afx=s.gid+"f";sfx(s.mode==="bracket"?"perfect":"exact")}}
+
 function apply(s){ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;const j=JSON.stringify(s);
+  if(s.game==="album")reconA(s);
   if(s.game==="match"&&s.phase==="pick"&&!s.my_pick&&ui.pend&&ui.pend.key===s.round+"-"+s.attempt&&Date.now()-ui.pend.t>3000){ui.pend.t=Date.now();api("m/pick",{code,clue:ui.pend.clue}).catch(()=>{})}  // оба выбрали одновременно и один выбор потерялся
   if(j===prev)return;prev=j;S=s;if(ui.round!==s.round){resetPlayer();ui={...ui,val:5.5,res:[],round:s.round,fx:-1}}
   if(s.game==="match"){const ak=s.round+"-"+s.attempt;if(ui.ak!==ak){ui.ak=ak;ui.res=[];ui.q="";ui.repick=false}}
-  (s.game==="match"?drawM:draw)()}
+  if(s.game==="album"){const ak=s.round+"/"+s.clashes;if(ui.ak!==ak){ui.ak=ak;ui.apick=null;ui.alock=false;ui.apend=null}}
+  (s.game==="match"?drawM:s.game==="album"?drawA:draw)()}
 async function tick(){try{apply(await api("state?code="+code));fails=0;unnote()}
   catch(e){if(++fails<4&&!/Комната/.test(e.message)){note("Связь потеряна, переподключаемся…");return}
     clearInterval(poll);unnote();$.innerHTML=`<p class="err">${esc(e.message)}</p><button class="main" id="home">В меню</button>`;el("home").onclick=menu}}
 async function enter(c,create,game){clearInterval(poll);const w=setTimeout(()=>note("Сервер просыпается, это может занять до минуты…"),4000);
-  try{const s=await api("join",{code:c,create,game},1);code=c;prev="";fails=0;ui={...ui,round:-1,res:[],fx:-1,fxm:null,pend:null,ak:null,q:""};apply(s);poll=setInterval(tick,1500)}
+  try{const s=await api("join",{code:c,create,game},1);code=c;prev="";fails=0;ui={...ui,round:-1,res:[],fx:-1,fxm:null,pend:null,ak:null,q:"",apick:null,alock:false,apend:null,alb:null,top:null,tkey:null,afx:null,abusy:false,bkx:0};apply(s);poll=setInterval(tick,1500)}
   catch(e){ui.menuErr=e.message;menu()}finally{clearTimeout(w);unnote()}}
 const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",rnd=()=>Array.from({length:5},()=>ALPHA[Math.random()*ALPHA.length|0]).join("");
 function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();swipes(true);
@@ -340,8 +474,8 @@ function menu(){clearInterval(poll);S=null;code="";prev="";resetPlayer();swipes(
 function music(){$.innerHTML=`<div class="top"><button class="back" id="back">‹ Меню</button></div><h1>Музыка</h1><p>Играем с треками и альбомами друга</p>
     <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, где он на шкале</small></div></div>
     <div class="game" id="gm2"><div class="gi">🤝</div><div><b>Совпадение</b><br><small>Тема на двоих: выбираем треки и сближаемся</small></div></div>
-    <div class="game soon"><div class="gi">🎧</div><div><b>Угадай по фрагменту</b><br><small>Слушаешь превью и угадываешь трек · скоро</small></div></div>${foot()}`;
-  bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true,"wave");el("gm2").onclick=()=>enter(rnd(),true,"match")}
+    <div class="game" id="ga"><div class="gi">🏆</div><div><b>Топ альбома</b><br><small>Турнир треков или личный топ: сравниваем вкусы</small></div></div>${foot()}`;
+  bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true,"wave");el("gm2").onclick=()=>enter(rnd(),true,"match");el("ga").onclick=()=>enter(rnd(),true,"album")}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
 const sp=(tg?.initDataUnsafe?.start_param||qs.get("room")||"").toUpperCase();
