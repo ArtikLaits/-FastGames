@@ -486,14 +486,28 @@ function rRefresh(){document.querySelectorAll("[data-pv]").forEach(b=>b.textCont
 async function rPrev(vid){try{const y=await yp();R.onErr=null;if(R.cur===vid&&R.state===1){y.pauseVideo();return}R.cur=vid;y.unMute();y.setVolume(100);y.loadVideoById(vid);placeYT()}
   catch(e){note(e.message);setTimeout(unnote,3000)}}
 // микрофон и запись
+// Телефонные «улучшайзеры» (эхоподавление, шумодав, АРУ) портят голос, когда рядом играет музыка, особенно на iPhone.
+// Наушники обязательны, поэтому просим сырой звук 48 кГц и сами подтягиваем громкость: фильтр → усиление → компрессор → лимитер.
 async function micGet(){if(R.stream&&R.stream.getAudioTracks().some(t=>t.readyState==="live"))return R.stream;
   if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error("Запись звука не поддерживается"),{name:"Unsupported"});
-  R.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});return R.stream}
-const micOff=()=>{try{R.stream?.getTracks().forEach(t=>t.stop())}catch(e){}R.stream=null};
+  let st;
+  try{st=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,sampleRate:48000,echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){if(["NotAllowedError","SecurityError","NotFoundError"].includes(e.name))throw e;st=await navigator.mediaDevices.getUserMedia({audio:true})}
+  R.stream=st;micChain(st);return st}
+function micChain(st){R.rs=st;R.tap=null;R.gn=null;R.cn=null;if(R.raw)return;
+  try{const ctx=rac(),src=ctx.createMediaStreamSource(st),hp=ctx.createBiquadFilter();hp.type="highpass";hp.frequency.value=90;
+    const gn=ctx.createGain();gn.gain.value=R.gainV||2;
+    const cp=ctx.createDynamicsCompressor();cp.threshold.value=-22;cp.knee.value=20;cp.ratio.value=3;cp.attack.value=.005;cp.release.value=.2;
+    const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.08;
+    const dest=ctx.createMediaStreamDestination();
+    src.connect(hp);hp.connect(gn);gn.connect(cp);cp.connect(lim);lim.connect(dest);
+    R.rs=dest.stream;R.tap=hp;R.gn=gn;R.cn=lim}
+  catch(e){R.rs=st;R.tap=null;R.gn=null;R.cn=null}}
+const micOff=()=>{try{R.stream?.getTracks().forEach(t=>t.stop())}catch(e){}R.stream=null;R.rs=null;R.tap=null;R.gn=null;R.cn=null};
 const micErr=e=>!e?"":e.name==="NotAllowedError"||e.name==="SecurityError"?"Нет доступа к микрофону. Разрешите его для Telegram в настройках телефона.":e.name==="NotFoundError"?"Микрофон не найден.":e.name==="Unsupported"?e.message+". Нужна другая версия Telegram или браузер.":("Микрофон не работает: "+(e.name||"")+" "+(e.message||"")).trim();
 const recMime=()=>{if(!window.MediaRecorder)return"";return["audio/webm;codecs=opus","audio/mp4","audio/webm","audio/ogg;codecs=opus"].find(m=>MediaRecorder.isTypeSupported(m))||""};
 function recStart(st){if(!window.MediaRecorder)throw Object.assign(new Error("MediaRecorder недоступен"),{name:"Unsupported"});
-  const mime=recMime(),mr=new MediaRecorder(st,mime?{mimeType:mime,audioBitsPerSecond:32000}:{audioBitsPerSecond:32000}),ch=[];
+  const mime=recMime(),bps=96000,mr=new MediaRecorder(R.rs||st,mime?{mimeType:mime,audioBitsPerSecond:bps}:{audioBitsPerSecond:bps}),ch=[];
   mr.ondataavailable=e=>e.data&&e.data.size&&ch.push(e.data);
   const done=new Promise(res=>mr.onstop=()=>res(new Blob(ch,{type:mr.mimeType||mime||"audio/webm"})));
   const started=new Promise(res=>mr.onstart=()=>res(performance.now()));mr.start(1000);return{mr,done,started}}
@@ -502,12 +516,19 @@ async function clockSync(){let best=null;for(let i=0;i<6;i++){const a=Date.now()
 // проверка микрофона
 const updMt=()=>{const m=ui.mt,l=el("mtl");if(l&&m&&m.st==="rec")l.firstChild.style.width=Math.min(100,Math.round(m.lvl*220))+"%";const t=el("mtt");if(t&&m&&m.st==="rec")t.textContent="Говорите… ещё "+Math.ceil(m.t)+" с"};
 async function micTest(){ui.mt={st:"ask"};drawR();
-  try{const st=await micGet(),ctx=rac(),src=ctx.createMediaStreamSource(st),an=ctx.createAnalyser();an.fftSize=256;src.connect(an);
-    const buf=new Uint8Array(an.fftSize),rc=recStart(st);let peak=0;const t0=performance.now();ui.mt={st:"rec",lvl:0,t:3};drawR();
-    const iv=setInterval(()=>{an.getByteTimeDomainData(buf);let m=0;for(const b of buf)m=Math.max(m,Math.abs(b-128));peak=Math.max(peak,m);ui.mt={st:"rec",lvl:m/128,t:Math.max(0,3-(performance.now()-t0)/1000)};updMt()},80);
-    await sleep(3000);clearInterval(iv);rc.mr.stop();const blob=await rc.done;try{src.disconnect()}catch(e){}
-    let dec=true;try{await ctx.decodeAudioData(await blob.arrayBuffer())}catch(e){dec=false}
-    ui.mt={st:"done",peak:peak/128,size:blob.size,type:blob.type||"?",dec,url:URL.createObjectURL(blob)}}
+  try{const st=await micGet(),ctx=rac();try{await ctx.resume()}catch(e){}
+    const an=ctx.createAnalyser();an.fftSize=1024;let tmp=null,tap=R.tap;if(!tap){tmp=ctx.createMediaStreamSource(st);tap=tmp}tap.connect(an);
+    const buf=new Float32Array(an.fftSize),rc=recStart(st);let peak=0,sum=0,n=0;const t0=performance.now();ui.mt={st:"rec",lvl:0,t:3};drawR();
+    const iv=setInterval(()=>{an.getFloatTimeDomainData(buf);let m=0,e=0;for(const v of buf){const a=Math.abs(v);if(a>m)m=a;e+=v*v}
+      peak=Math.max(peak,m);const rms=Math.sqrt(e/buf.length);if(rms>.008){sum+=rms;n++}
+      ui.mt={st:"rec",lvl:m,t:Math.max(0,3-(performance.now()-t0)/1000)};updMt()},80);
+    await sleep(3000);clearInterval(iv);rc.mr.stop();const blob=await rc.done;try{tap.disconnect(an)}catch(e){}try{tmp&&tmp.disconnect()}catch(e){}
+    let dec=true,rp=0;try{const ab=await ctx.decodeAudioData(await blob.arrayBuffer());for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>rp)rp=a}}}catch(e){dec=false}
+    let raw=false;
+    if(R.cn&&peak>.05&&dec&&rp<.01){R.raw=true;micChain(st);raw=true}  // цепочка обработки не отдала звук: дальше пишем напрямую
+    const avg=n?sum/n:0;let gain=0;
+    if(!R.raw&&R.gn&&avg>0){R.gainV=gain=Math.max(1,Math.min(8,.14/avg));R.gn.gain.value=gain}  // подстраиваем громкость под ваш голос
+    ui.mt={st:"done",peak,size:blob.size,type:blob.type||"?",dec,url:URL.createObjectURL(blob),gain,quiet:peak>.04&&avg>0&&avg<.012,raw}}
   catch(e){ui.mt={st:"err",msg:micErr(e)}}
   drawR()}
 function mtHtml(){const m=ui.mt||{st:"idle"};let h;
@@ -515,31 +536,50 @@ function mtHtml(){const m=ui.mt||{st:"idle"};let h;
   else if(m.st==="ask")h=`<b>Разрешите доступ к микрофону…</b>`;
   else if(m.st==="rec")h=`<b id="mtt">Говорите… ещё 3 с</b><div class="mtl" id="mtl"><i></i></div>`;
   else if(m.st==="err")h=`<p class="bad" style="margin:0 0 8px">${esc(m.msg)}</p><button class="sec" id="mtb">Проверить ещё раз</button>`;
-  else h=`<div class="${m.peak>.04?"ok":"bad"}">${m.peak>.04?"✓ Голос слышно":"✗ Тишина: микрофон ничего не записал"}</div><div class="${m.dec?"ok":"bad"}">${m.dec?"✓ Запись воспроизводится":"✗ Запись не декодируется (это важно для итога)"}</div><small style="color:var(--dim)">Формат: ${esc(m.type)}, ${Math.round(m.size/1024)} КБ</small><audio controls src="${m.url}"></audio><button class="sec" id="mtb" style="margin-top:8px">Проверить ещё раз</button>`;
+  else h=`<div class="${m.peak>.04?"ok":"bad"}">${m.peak>.04?"✓ Голос слышно":"✗ Тишина: микрофон ничего не записал"}</div><div class="${m.dec?"ok":"bad"}">${m.dec?"✓ Запись воспроизводится":"✗ Запись не декодируется (это важно для итога)"}</div>${m.quiet?`<div class="bad">Тихо: поднесите микрофон ближе ко рту</div>`:""}${m.gain?`<small style="color:var(--dim)">Громкость подстроена (×${m.gain.toFixed(1)}), проверьте ещё раз. </small>`:""}${m.raw?`<small style="color:var(--dim)">Включён прямой режим записи. </small>`:""}<small style="color:var(--dim)">Формат: ${esc(m.type)}, ${Math.round(m.size/1024)} КБ</small><audio controls src="${m.url}"></audio><button class="sec" id="mtb" style="margin-top:8px">Проверить ещё раз</button>`;
   return`<div class="mt2">${h}</div>`}
 // запись во время игры
-async function rPrime(s){const y=R.yt;
-  try{if(y){y.mute();y.loadVideoById(s.inst.vid);R.cur=s.inst.vid;R.onErr=()=>{ui.rerr="Инструментал нельзя встроить, создатель должен выбрать другой";drawR()}}}catch(e){}  // запуск по касанию, чтобы потом плеер стартовал сам
+async function rPrime(s,prog){const y=R.yt;R.primed=null;
+  try{if(y){y.mute();R.state=-1;y.loadVideoById({videoId:s.inst.vid,startSeconds:0});R.cur=s.inst.vid;R.onErr=()=>{ui.rerr="Инструментал нельзя встроить, создатель должен выбрать другой";drawR()}}}catch(e){}  // запуск по касанию, чтобы потом плеер стартовал сам
   await micGet();await clockSync();
-  if(y){try{await ytOnce(1,4000)}catch(e){}try{y.pauseVideo();y.seekTo(0,true);y.unMute()}catch(e){}}}
+  if(y)await rBuffer(y,s,prog)}
+// «Готов» теперь значит «трек загружен и стоит на паузе в нуле», поэтому на старте музыка включается мгновенно
+async function rBuffer(y,s,prog){
+  if(R.state!==1){try{await ytOnce(1,8000)}catch(e){return}}  // автозапуск не разрешён: на старте загрузим по-старому
+  try{y.pauseVideo();y.seekTo(0,true)}catch(e){}
+  await sleep(300);
+  const need=Math.min(8,s.inst.dur||8),t0=performance.now();let ok=false;
+  while(performance.now()-t0<45000){let d=0,f=0;try{d=y.getDuration()||s.inst.dur||0;f=y.getVideoLoadedFraction()||0}catch(e){}
+    const have=f*d;if(prog)prog(Math.min(100,Math.round(have/need*100)));
+    if(R.state!==3&&have>=Math.min(need,d?d-1:need)){ok=true;break}await sleep(250)}
+  if(!ok)throw Object.assign(new Error("Трек долго загружается. Проверьте сеть и нажмите «Я готов» ещё раз."),{name:"Buffer"});
+  try{y.unMute()}catch(e){}
+  R.primed=s.inst.vid}
 async function rStart(s,key){ui.rdone=key;const sess=R.sess={key,stop:false,fin:false};ui.rq={st:"wait"};ui.rcd=null;
   try{const st=await micGet(),y=await yp();R.onErr=()=>{ui.rerr="Инструментал нельзя воспроизвести";drawR();rAbort()};
     const t0=s.t0*1000-R.off;
     if(Date.now()>t0+3000){ui.rq={st:"late"};drawR();R.sess=null;return}
     await sleep(Math.max(0,t0-Date.now()-120));while(Date.now()<t0&&!sess.stop)await sleep(4);if(sess.stop)return;
     const rc=sess.rc=recStart(st),R0=await rc.started;
-    y.unMute();y.setVolume(100);R.cur=s.inst.vid;const pr=ytOnce(1,9000);y.loadVideoById({videoId:s.inst.vid,startSeconds:0});placeYT();
-    const P=await pr;if(sess.stop)return;const vp=y.getCurrentTime()||0,lag=(P-vp*1000-R0)/1000;sess.lag=lag;sess.R0=R0;sess.len=s.len;ui.rq={st:"rec"};drawR();
+    try{await rac().resume()}catch(e){}
+    const primed=R.primed===s.inst.vid;R.primed=null;
+    y.unMute();y.setVolume(100);R.cur=s.inst.vid;
+    const load=()=>y.loadVideoById({videoId:s.inst.vid,startSeconds:0});let pr;
+    if(primed){pr=ytOnce(1,2500).catch(()=>{load();return ytOnce(1,9000)});y.playVideo()}else{pr=ytOnce(1,9000);load()}
+    placeYT();
+    const P=await pr;if(sess.stop)return;const vp=y.getCurrentTime()||0;sess.lag=(P-vp*1000-R0)/1000;sess.R0=R0;sess.len=s.len;ui.rq={st:"rec"};drawR();
+    // getCurrentTime у YouTube обновляется рывками, один замер даёт ошибку до 250 мс: берём медиану по моментам смены времени
+    sess.smp=[];let lv=-1;sess.sv=setInterval(()=>{try{const vt=y.getCurrentTime();if(vt!==lv){lv=vt;if(vt>.2){sess.smp.push(performance.now()-vt*1000);const a=[...sess.smp].sort((x,z)=>x-z);sess.lag=(a[a.length>>1]-R0)/1000;if(sess.smp.length>=60)clearInterval(sess.sv)}}}catch(e){}},40);
     const end=()=>rFinish(sess,s);R.onState.push(sess.onS=d=>{if(d===0)end()});
     sess.iv=setInterval(()=>{const vt=y.getCurrentTime()||0,b=el("pbar"),p=el("ptime");if(b)b.style.width=Math.min(100,vt/s.len*100)+"%";if(p)p.textContent=mmss(Math.floor(vt))+" / "+mmss(s.len);if(vt>=s.len)end()},200)}
   catch(e){if(R.sess===sess){ui.rq={st:"fail",msg:e.message};R.sess=null;try{sess.rc?.mr.stop()}catch(x){}drawR()}}}
-async function rFinish(sess,s){if(sess.fin)return;sess.fin=true;clearInterval(sess.iv);R.onState=R.onState.filter(f=>f!==sess.onS);try{R.yt.pauseVideo()}catch(e){}
+async function rFinish(sess,s){if(sess.fin)return;sess.fin=true;clearInterval(sess.iv);clearInterval(sess.sv);R.onState=R.onState.filter(f=>f!==sess.onS);try{R.yt.pauseVideo()}catch(e){}
   const mr=sess.rc.mr;if(mr.state!=="inactive")mr.stop();const blob=await sess.rc.done,dur=(performance.now()-sess.R0)/1000;ui.rq={st:"up"};drawR();
   for(let i=0;i<4;i++){try{const r=await fetch(`/api/r/rec?code=${encodeURIComponent(code)}&lag=${sess.lag.toFixed(3)}&dur=${dur.toFixed(2)}&mime=${encodeURIComponent(blob.type)}`,{method:"POST",headers:{"X-Init":init,"Content-Type":"application/octet-stream"},body:blob});
       if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);ui.rq={st:"sent"};if(R.sess===sess)R.sess=null;prev="";tick();return}
     catch(e){ui.rq={st:"fail",msg:e.message};drawR();await sleep(2000)}}
   if(R.sess===sess)R.sess=null}
-function rAbort(){const s=R.sess;if(!s)return;s.stop=true;clearInterval(s.iv);R.onState=R.onState.filter(f=>f!==s.onS);try{s.rc?.mr.state!=="inactive"&&s.rc?.mr.stop()}catch(e){}try{R.yt?.pauseVideo()}catch(e){}R.sess=null}
+function rAbort(){const s=R.sess;if(!s)return;s.stop=true;clearInterval(s.iv);clearInterval(s.sv);R.onState=R.onState.filter(f=>f!==s.onS);try{s.rc?.mr.state!=="inactive"&&s.rc?.mr.stop()}catch(e){}try{R.yt?.pauseVideo()}catch(e){}R.sess=null}
 // итог
 async function rvLoad(s){ui.rv={st:"load"};ui.rvErr="";R.voices={};drawR();
   try{const ctx=rac();await Promise.all(s.players.map(async(p,i)=>{if(!s.recs[p.id])return;
@@ -631,8 +671,8 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
   on("rready",async()=>{ui.rerr="";const b=el("rready");
     if(s.my_ready){return act("r/ready",{code,ready:false})}
     b.disabled=true;b.textContent="Готовим плеер и микрофон…";
-    const prime=rPrime(s);
-    try{await prime;await api("r/ready",{code,ready:true});prev="";tick()}catch(e){ui.rerr=micErr(e)||e.message;drawR()}});
+    const prime=rPrime(s,p=>{const bb=el("rready");if(bb){bb.disabled=true;bb.textContent="Загружаем трек… "+p+"%"}});
+    try{await prime;await api("r/ready",{code,ready:true});prev="";tick()}catch(e){ui.rerr=e.name==="Buffer"?e.message:(micErr(e)||e.message);drawR()}});
   on("rstop",()=>{const x=R.sess;if(x&&x.rc)rFinish(x,s)});
   on("rvplay",()=>R.play?rvStop():rvPlay());
   const vi=el("vi");if(vi)vi.oninput=()=>{ui.vol.inst=+vi.value;try{R.yt?.setVolume(ui.vol.inst)}catch(e){}};
@@ -643,7 +683,11 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
 function rTick(){const s=S;if(!s||s.game!=="read"||s.phase!=="record")return;const cd=el("cd");if(!cd)return;
   const left=(s.t0*1000-R.off-Date.now())/1000;
   if(left>0){cd.className="cd";cd.textContent=Math.ceil(left);const t=el("cdt");if(t)t.textContent="Приготовьтесь: "+s.track.title}
-  else{cd.className="cd go";cd.textContent="Читайте!"}}
+  else{const q=ui.rq&&ui.rq.st,t=el("cdt");
+    if(q==="rec"){cd.className="cd go";cd.textContent="Читайте!";if(t)t.textContent=s.track.title}
+    else if(q==="fail"||q==="late"){cd.className="cd";cd.textContent="!"}
+    else if(q==="up"||q==="sent"){cd.className="cd";cd.textContent="✓"}
+    else{cd.className="cd";cd.textContent="♪";if(t)t.textContent="Запускаем трек…"}}}
 setInterval(rTick,100);
 
 function apply(s){ui.end=s.left==null?null:Date.now()+s.left*1000;delete s.left;if(s.game==="read"&&s.now){R.coarse=s.now*1000-Date.now();if(R.rtt==null)R.off=R.coarse;delete s.now}const j=JSON.stringify(s);
