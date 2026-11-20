@@ -2,7 +2,7 @@ import hashlib, hmac, json, math, os, random, re, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -57,7 +57,7 @@ def load(code):
     if not rows:
         return None
     d = rows[0]["data"]
-    return {**{"match": mblank, "album": ablank}.get(d.get("game"), blank)(code), **d}
+    return {**{"match": mblank, "album": ablank, "read": rblank}.get(d.get("game"), blank)(code), **d}
 
 
 _clean = 0
@@ -137,7 +137,7 @@ def room_for(code, uid):
 
 
 def view(r, uid):
-    return {"match": mview, "album": aview}.get(r.get("game"), wview)(r, uid)
+    return {"match": mview, "album": aview, "read": rview}.get(r.get("game"), wview)(r, uid)
 
 
 def wview(r, uid):
@@ -170,6 +170,8 @@ def expire(r) -> bool:
     """Проверка таймера: вызывается при каждом опросе состояния и при ходах."""
     if r.get("game") == "album":
         return False
+    if r.get("game") == "read":
+        return r_expire(r)
     if r.get("game") == "match":
         return m_expire(r)
     if r["deadline"] and r["phase"] == "guess" and time.time() > r["deadline"] + GRACE:
@@ -211,7 +213,7 @@ def join(b: JoinIn, x_init: str = Header("")):
     if not r:
         if not b.create:
             raise HTTPException(404, "Комната с таким кодом не найдена")
-        r = {"match": mblank, "album": ablank}.get(b.game, blank)(code)
+        r = {"match": mblank, "album": ablank, "read": rblank}.get(b.game, blank)(code)
         cleanup()
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
@@ -320,6 +322,8 @@ def nxt(b: Code, x_init: str = Header("")):
 def restart(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = room_for(b.code, u["id"])
+    if r.get("game") == "read":
+        return view(r, u["id"])
     if r["phase"] == "finished" and r.get("game") == "album":  # тот же альбом и режим, новая партия
         a_begin(r)
         save(r)
@@ -965,6 +969,304 @@ def a_new(b: Code, x_init: str = Header("")):
     r = a_room(b.code, u["id"])
     if r["phase"] == "finished" and r["players"][0]["id"] == u["id"]:
         r.update(ablank(r["code"]), players=r["players"], gid=r["gid"])
+        save(r)
+    return view(r, u["id"])
+
+
+# ---------- «Читка»: читаем текст под инструментал, записываем голоса, слушаем итог ----------
+R_COUNT = 6  # секунд от нажатия «Готов» у обоих до старта (на экране идёт обратный отсчёт)
+R_LENS = (30, 60, 90, 120, 180)  # ограничение длины записи, сек
+R_MAX_BYTES = 1_500_000  # запись (opus ~32 кбит/с) за 180 с весит около 700 КБ, запас большой
+INST_W = ("instrumental", "инструментал", "karaoke", "караоке", "минус", "backing track", "без вокала", "no vocal", "playback", "minus")
+BAD_W = ("cover", "кавер", "remix", "ремикс", "reaction", "реакци", "tutorial", "lesson", "урок", "live", "концерт", "nightcore", "slowed", "sped up", "speed up", "8d", "mashup", "piano", "guitar", "gitar")
+_YTM = None
+
+
+def rblank(code):
+    return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=90,
+                ready={}, t0=0, recs={}, done={}, over=False, round=0)
+
+
+def yt_id(s):
+    """Достаёт id видео из ссылки YouTube или из голого id."""
+    s = (s or "").strip()
+    m = re.search(r"(?:v=|youtu\.be/|embed/|shorts/|/v/)([\w-]{11})", s) or re.fullmatch(r"([\w-]{11})", s)
+    return m.group(1) if m else ""
+
+
+def r_words(s):
+    return [w for w in re.sub(r"[^\w]+", " ", (s or "").lower()).split() if len(w) >= 2]
+
+
+def r_clean_title(t):
+    """«Song (feat. X) - Remastered 2011» -> «Song»: скобки и хвосты после дефиса мешают сравнению названий."""
+    t = re.sub(r"[\(\[].*?[\)\]]", " ", t or "")
+    return re.sub(r"\s+[-–—]\s+.*$", "", t).strip()
+
+
+def r_cand(x):
+    d = x.get("duration_seconds")
+    if not d and x.get("duration"):
+        try:
+            d = 0
+            for p in str(x["duration"]).split(":"):
+                d = d * 60 + int(p)
+        except ValueError:
+            d = 0
+    th = x.get("thumbnails") or []
+    return dict(vid=x.get("videoId") or "", title=(x.get("title") or "")[:120], dur=int(d or 0),
+                artist=", ".join(a.get("name", "") for a in (x.get("artists") or []) if a.get("name"))[:100],
+                thumb=th[-1].get("url", "") if th else "", ty=x.get("resultType") or "")
+
+
+def r_score(c, tr, dur, inst):
+    t = c["title"].lower()
+    tt = r_words(r_clean_title(tr["title"]))
+    ar = r_words(tr["artist"])
+    s = 0.0
+    hit = sum(w in t for w in tt) / len(tt) if tt else 0
+    s += 3 * hit - (3 if hit < .5 else 0)
+    if ar:
+        s += 1 * (sum(w in (t + " " + c["artist"].lower()) for w in ar) / len(ar))
+    if any(w in t for w in BAD_W):
+        s -= 4  # ремиксы, каверы, лайвы и «уроки» — другая аранжировка или темп
+    isinst = any(w in t for w in INST_W)
+    if inst:
+        s += 3 if isinst else -3
+    else:
+        s += -20 if isinst else 0.5  # в списке оригиналов инструменталов быть не должно
+        if c["ty"] == "song":
+            s += 1  # «Art Track» от лейбла: чистая студийная версия
+    if dur and c["dur"]:
+        s += 2 - min(5, abs(c["dur"] - dur) / dur * 12)  # совпадение по длительности важнее всего: другая версия = другой темп
+    return s
+
+
+def track_dur(tr):
+    try:
+        if str(tr["id"]).startswith("dz"):
+            return int(_get(f"https://api.deezer.com/track/{tr['id'][2:]}").get("duration") or 0)
+        x = _get("https://itunes.apple.com/lookup", id=tr["id"]).get("results") or []
+        return int((x[0].get("trackTimeMillis") or 0) / 1000) if x else 0
+    except Exception:
+        return 0
+
+
+def yt_find(tr):
+    """Ищем и оригинал, и инструментал под выбранный трек. Каждый список: до 6 кандидатов по оценке."""
+    global _YTM
+    out = dict(orig=[], inst=[], err="", dur=0)
+    try:
+        from ytmusicapi import YTMusic
+        _YTM = _YTM or YTMusic()
+    except Exception as e:
+        print(f"YT import FAIL {type(e).__name__}: {str(e)[:120]}", flush=True)
+        out["err"] = "Поиск по YouTube недоступен: вставьте ссылки вручную"
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+    q = f"{tr['artist']} {r_clean_title(tr['title'])}".strip()
+    jobs = [("o", q, "songs"), ("o", q + " official video", "videos"), ("i", q + " instrumental", "videos"),
+            ("i", q + " karaoke", "videos"), ("i", q + " минус", "videos")]
+
+    def run(j):
+        try:
+            return j[0], _YTM.search(j[1], filter=j[2], limit=10)
+        except Exception as e:
+            print(f"YT search FAIL {type(e).__name__}: {str(e)[:120]}", flush=True)
+            return j[0], None
+
+    with ThreadPoolExecutor(5) as ex:
+        res = list(ex.map(run, jobs))
+        dur = ex.submit(track_dur, tr).result()
+    out["dur"] = dur
+    if all(r is None for _, r in res):
+        out["err"] = "YouTube не ответил: вставьте ссылки вручную"
+        return out
+    pools = {"o": {}, "i": {}}
+    for k, r in res:
+        for x in r or []:
+            c = r_cand(x)
+            if c["vid"] and c["vid"] not in pools[k]:
+                pools[k][c["vid"]] = c
+    for k, name, inst in (("o", "orig", False), ("i", "inst", True)):
+        ranked = sorted(pools[k].values(), key=lambda c: -r_score(c, tr, dur, inst))
+        out[name] = [c for c in ranked if r_score(c, tr, dur, inst) > (-2 if inst else 0)][:6]
+    return out
+
+
+def r_room(code, uid):
+    r = room_for(code, uid)
+    if r.get("game") != "read":
+        raise HTTPException(400, "Эта комната для другой игры")
+    return r
+
+
+def r_expire(r) -> bool:
+    if r["phase"] == "record" and time.time() > r["t0"] + r["len"] + 60:  # кто-то пропал: показываем то, что есть
+        r.update(phase="review", over=True)
+        save(r)
+        return True
+    return False
+
+
+def rview(r, uid):
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "t0", "over", "recs", "done")
+    v = {k: r[k] for k in keys}
+    v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", lens=list(R_LENS), count=R_COUNT,
+             my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
+             mi=[p["id"] for p in r["players"]].index(uid) if uid in [p["id"] for p in r["players"]] else 0)
+    return v
+
+
+class RTrackIn(Code):
+    track: dict
+
+
+class RPickIn(Code):
+    orig: str = ""
+    inst: str = ""
+    len: int = 90
+
+
+class RReadyIn(Code):
+    ready: bool = True
+
+
+def r_pick_obj(r, s, name):
+    vid = yt_id(s)
+    if not vid:
+        return None
+    for c in ((r.get("cands") or {}).get(name) or []):
+        if c["vid"] == vid:
+            return dict(vid=vid, title=c["title"], dur=c["dur"])
+    return dict(vid=vid, title="Видео по ссылке", dur=0)
+
+
+@app.get("/api/time")
+def r_time():
+    """Время сервера: клиент по нескольким запросам вычисляет расхождение своих часов и стартует запись синхронно с другим игроком."""
+    return {"t": time.time()}
+
+
+@app.post("/api/r/track")
+def r_track(b: RTrackIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["players"][0]["id"] != u["id"] or r["phase"] not in ("lobby", "pick", "ready"):
+        raise HTTPException(400, "Трек выбирает создатель комнаты")
+    t = {k: str(b.track.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "url")}
+    if not t["title"]:
+        raise HTTPException(400, "Выберите трек из результатов поиска")
+    r.update(track=t, cands=yt_find(t), orig=None, inst=None, ready={}, phase="pick")
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/pick")
+def r_pick(b: RPickIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["players"][0]["id"] != u["id"] or r["phase"] not in ("pick", "ready"):
+        raise HTTPException(400, "Версии выбирает создатель комнаты")
+    inst = r_pick_obj(r, b.inst, "inst")
+    if not inst:
+        raise HTTPException(400, "Выберите инструментал или вставьте ссылку на него")
+    r.update(inst=inst, orig=r_pick_obj(r, b.orig, "orig"), len=b.len if b.len in R_LENS else 90, ready={}, phase="ready")
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/repick")
+def r_repick(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["players"][0]["id"] == u["id"] and r["phase"] in ("ready", "pick"):
+        r.update(phase="pick", ready={})
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/ready")
+def r_ready(b: RReadyIn, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["phase"] != "ready":
+        return view(r, u["id"])
+    r["ready"][u["id"]] = bool(b.ready)
+    if len(r["players"]) == 2 and all(r["ready"].get(p["id"]) for p in r["players"]):
+        r.update(phase="record", t0=time.time() + R_COUNT, recs={}, done={})
+    save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/rec")
+async def r_rec(request: Request, code: str, lag: float = 0, mime: str = "audio/webm", dur: float = 0, x_init: str = Header("")):
+    """Загрузка записи голоса: тело запроса = аудио. Хранится отдельной строкой «КОД~номер игрока»."""
+    import base64
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    body = await request.body()
+    if r["phase"] != "record":
+        raise HTTPException(400, "Запись сейчас не идёт")
+    if not body or len(body) > R_MAX_BYTES:
+        raise HTTPException(413, "Запись слишком большая или пустая")
+    i = [p["id"] for p in r["players"]].index(u["id"])
+    save({"code": f"{r['code']}~{i}", "b": base64.b64encode(body).decode(), "mime": mime[:60]})
+    r = r_room(code, u["id"])  # перечитываем: друг мог загрузить запись, пока мы сохраняли свою
+    r["recs"][u["id"]] = dict(lag=round(max(-5, min(30, lag)), 3), mime=mime[:60], size=len(body), dur=round(max(0, min(r["len"] + 30, dur)), 2))
+    r["done"][u["id"]] = True
+    if all(r["done"].get(p["id"]) for p in r["players"]):
+        r.update(phase="review", over=True)
+    save(r)
+    return view(r, u["id"])
+
+
+@app.get("/api/r/rec")
+def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
+    import base64
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    if r["phase"] not in ("review", "record") or i not in (0, 1) or i >= len(r["players"]):
+        raise HTTPException(404, "Записи нет")
+    try:
+        resp = http.get(SB_URL, params={"code": "eq." + f"{r['code']}~{i}", "select": "data"})
+    except httpx.HTTPError:
+        raise HTTPException(502, "База недоступна")
+    rows = [] if resp.is_error else resp.json()
+    if not rows:
+        raise HTTPException(404, "Записи нет")
+    d = rows[0]["data"]
+    return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/webm", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/r/skip")
+def r_skip(b: Code, x_init: str = Header("")):
+    """Друг пропал, а своя запись уже загружена: переходим к прослушиванию без него."""
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["phase"] == "record" and r["done"].get(u["id"]):
+        r.update(phase="review", over=True)
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/back")
+def r_back(b: Code, x_init: str = Header("")):
+    """Отмена записи или «ещё раз» тот же трек: возвращаемся к выбору готовности."""
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["phase"] in ("record", "review"):
+        r.update(phase="ready", ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        save(r)
+    return view(r, u["id"])
+
+
+@app.post("/api/r/new")
+def r_new(b: Code, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
         save(r)
     return view(r, u["id"])
 
