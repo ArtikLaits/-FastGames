@@ -975,15 +975,15 @@ def a_new(b: Code, x_init: str = Header("")):
 
 # ---------- «Читка»: читаем текст под инструментал, записываем голоса, слушаем итог ----------
 R_COUNT = 6  # секунд от нажатия «Готов» у обоих до старта (на экране идёт обратный отсчёт)
-R_LENS = (30, 60, 90, 120, 180)  # ограничение длины записи, сек
-R_MAX_BYTES = 4_000_000  # запись (~96 кбит/с) за 180 с весит около 2,2 МБ, запас большой
+R_MAXLEN = 300  # запись идёт до конца трека, но не дольше 5 минут
+R_MAX_BYTES = 5_000_000  # запись (~96 кбит/с) за 300 с весит около 3,6 МБ
 INST_W = ("instrumental", "инструментал", "karaoke", "караоке", "минус", "backing track", "без вокала", "no vocal", "playback", "minus")
 BAD_W = ("cover", "кавер", "remix", "ремикс", "reaction", "реакци", "tutorial", "lesson", "урок", "live", "концерт", "nightcore", "slowed", "sped up", "speed up", "8d", "mashup", "piano", "guitar", "gitar")
 _YTM = None
 
 
 def rblank(code):
-    return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=90,
+    return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None,
                 ready={}, t0=0, recs={}, done={}, over=False, round=0)
 
 
@@ -1052,6 +1052,45 @@ def track_dur(tr):
         return 0
 
 
+def r_lyrics_find(tr, dur, orig_vid=""):
+    """Текст песни. Сначала LRCLIB (часто с таймкодами, тогда строки подсвечиваются в такт), потом YouTube Music (просто текст)."""
+    title = r_clean_title(tr.get("title"))
+    artist = (tr.get("artist") or "").split(",")[0].strip()
+    tw = r_words(title)
+    try:
+        resp = httpx.get("https://lrclib.net/api/search", timeout=6, params=dict(track_name=title, artist_name=artist),
+                         headers={"User-Agent": "FastGames/1.0"})
+        arr = resp.json() if resp.is_success else []
+        best, bs = None, 0.0
+        for x in arr if isinstance(arr, list) else []:
+            if x.get("instrumental") or not (x.get("syncedLyrics") or x.get("plainLyrics")):
+                continue
+            xt = r_words(r_clean_title(x.get("trackName")))
+            hit = sum(w in xt for w in tw) / len(tw) if tw else 0
+            if hit < .6:
+                continue
+            sc = hit + (2 if x.get("syncedLyrics") else 0)
+            if dur and x.get("duration"):
+                sc += 2 - min(4, abs(x["duration"] - dur) / 3)  # другая длительность = другая версия, тайминги разъедутся
+            if sc > bs:
+                best, bs = x, sc
+        if best:
+            return dict(text=(best.get("syncedLyrics") or best.get("plainLyrics"))[:20000], src="lrclib")
+    except Exception as e:
+        print(f"LRCLIB FAIL {type(e).__name__}: {str(e)[:120]}", flush=True)
+    try:
+        if _YTM and orig_vid:
+            wp = _YTM.get_watch_playlist(videoId=orig_vid)
+            bid = wp.get("lyrics")
+            if bid:
+                t = (_YTM.get_lyrics(bid) or {}).get("lyrics")
+                if t and not isinstance(t, list):
+                    return dict(text=str(t)[:20000], src="ytm")
+    except Exception as e:
+        print(f"YTM lyrics FAIL {type(e).__name__}: {str(e)[:120]}", flush=True)
+    return None
+
+
 def yt_find(tr):
     """Ищем и оригинал, и инструментал под выбранный трек. Каждый список: до 6 кандидатов по оценке."""
     global _YTM
@@ -1110,9 +1149,9 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "t0", "over", "recs", "done")
-    v = {k: r[k] for k in keys}
-    v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", lens=list(R_LENS), count=R_COUNT,
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "t0", "over", "recs", "done")
+    v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
+    v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
              mi=[p["id"] for p in r["players"]].index(uid) if uid in [p["id"] for p in r["players"]] else 0)
     return v
@@ -1125,7 +1164,8 @@ class RTrackIn(Code):
 class RPickIn(Code):
     orig: str = ""
     inst: str = ""
-    len: int = 90
+    mode: str = "orig"  # под что читаем: "orig" (оригинал со словами) или "inst" (минус); в итоге всегда играет минус
+    lyrics: str | None = None
 
 
 class RReadyIn(Code):
@@ -1157,7 +1197,9 @@ def r_track(b: RTrackIn, x_init: str = Header("")):
     t = {k: str(b.track.get(k, ""))[:200] for k in ("id", "title", "artist", "thumb", "url")}
     if not t["title"]:
         raise HTTPException(400, "Выберите трек из результатов поиска")
-    r.update(track=t, cands=yt_find(t), orig=None, inst=None, ready={}, phase="pick")
+    c = yt_find(t)
+    ly = r_lyrics_find(t, c.get("dur") or 0, (c["orig"][0]["vid"] if c.get("orig") else ""))
+    r.update(track=t, cands=c, orig=None, inst=None, lyrics=ly, ready={}, phase="pick")
     save(r)
     return view(r, u["id"])
 
@@ -1171,7 +1213,15 @@ def r_pick(b: RPickIn, x_init: str = Header("")):
     inst = r_pick_obj(r, b.inst, "inst")
     if not inst:
         raise HTTPException(400, "Выберите инструментал или вставьте ссылку на него")
-    r.update(inst=inst, orig=r_pick_obj(r, b.orig, "orig"), len=b.len if b.len in R_LENS else 90, ready={}, phase="ready")
+    mode = "inst" if b.mode == "inst" else "orig"
+    orig = r_pick_obj(r, b.orig, "orig")
+    if mode == "orig" and not orig:
+        raise HTTPException(400, "Выберите оригинал или вставьте ссылку на него (или переключитесь на «Минус»)")
+    ly = r.get("lyrics")
+    if b.lyrics is not None:
+        txt = b.lyrics.strip()[:20000]
+        ly = None if not txt else (ly if ly and ly.get("text", "").strip() == txt else dict(text=txt, src="manual"))
+    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready")
     save(r)
     return view(r, u["id"])
 
@@ -1266,7 +1316,7 @@ def r_new(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
-        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
         save(r)
     return view(r, u["id"])
 
