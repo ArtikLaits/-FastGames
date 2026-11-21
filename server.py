@@ -218,6 +218,10 @@ def join(b: JoinIn, x_init: str = Header("")):
     if u["id"] not in [p["id"] for p in r["players"]]:
         if len(r["players"]) >= 2:
             raise HTTPException(409, "В комнате уже двое")
+        if r.get("game") == "read" and r.get("solo"):  # друг пришёл в соло-комнату: до записи переходим на игру вдвоём
+            if r["phase"] in ("record", "review"):
+                raise HTTPException(409, "Хозяин комнаты сейчас играет соло")
+            r.update(solo=False, ready={})
         r["players"].append(u)
         save(r)
     return view(r, u["id"])
@@ -973,7 +977,7 @@ def a_new(b: Code, x_init: str = Header("")):
     return view(r, u["id"])
 
 
-# ---------- «Читка»: читаем текст под инструментал, записываем голоса, слушаем итог ----------
+# ---------- «Караоке»: поём/читаем текст под трек, записываем голоса, слушаем итог ----------
 R_COUNT = 6  # секунд от нажатия «Готов» у обоих до старта (на экране идёт обратный отсчёт)
 R_MAXLEN = 300  # запись идёт до конца трека, но не дольше 5 минут
 R_MAX_BYTES = 5_000_000  # запись (~96 кбит/с) за 300 с весит около 3,6 МБ
@@ -983,7 +987,7 @@ _YTM = None
 
 
 def rblank(code):
-    return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None,
+    return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None, solo=False,
                 ready={}, t0=0, recs={}, done={}, over=False, round=0)
 
 
@@ -1149,7 +1153,7 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "t0", "over", "recs", "done")
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done")
     v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
     v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
@@ -1166,6 +1170,10 @@ class RPickIn(Code):
     inst: str = ""
     mode: str = "orig"  # под что читаем: "orig" (оригинал со словами) или "inst" (минус); в итоге всегда играет минус
     lyrics: str | None = None
+
+
+class RSoloIn(Code):
+    on: bool = True
 
 
 class RReadyIn(Code):
@@ -1236,6 +1244,20 @@ def r_repick(b: Code, x_init: str = Header("")):
     return view(r, u["id"])
 
 
+@app.post("/api/r/solo")
+def r_solo(b: RSoloIn, x_init: str = Header("")):
+    """Соло: хозяин комнаты играет один, без друга. Включить можно, пока в комнате один человек и запись не идёт."""
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["players"][0]["id"] != u["id"] or r["phase"] not in ("lobby", "pick", "ready"):
+        raise HTTPException(400, "Режим соло включается в начале игры")
+    if b.on and len(r["players"]) != 1:
+        raise HTTPException(400, "В комнате уже двое")
+    r.update(solo=bool(b.on), ready={})
+    save(r)
+    return view(r, u["id"])
+
+
 @app.post("/api/r/ready")
 def r_ready(b: RReadyIn, x_init: str = Header("")):
     u = auth(x_init)
@@ -1243,7 +1265,7 @@ def r_ready(b: RReadyIn, x_init: str = Header("")):
     if r["phase"] != "ready":
         return view(r, u["id"])
     r["ready"][u["id"]] = bool(b.ready)
-    if len(r["players"]) == 2 and all(r["ready"].get(p["id"]) for p in r["players"]):
+    if (len(r["players"]) == 2 or (r.get("solo") and len(r["players"]) == 1)) and all(r["ready"].get(p["id"]) for p in r["players"]):
         r.update(phase="record", t0=time.time() + R_COUNT, recs={}, done={})
     save(r)
     return view(r, u["id"])

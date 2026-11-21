@@ -466,16 +466,16 @@ function drawA(){const s=S,host=s.players[0].id===s.me,T=s.tracks,t=i=>esc(T[i]?
   if(s.phase==="bracket"&&lk&&ui.afx!==lk){ui.afx=lk;sfx("exact")}
   if(s.phase==="finished"&&ui.afx!==s.gid+"f"){ui.afx=s.gid+"f";sfx(s.mode==="bracket"?"perfect":"exact")}}
 
-// ---------- «Читка» ----------
+// ---------- «Караоке» ----------
 const R={yt:null,ytp:null,box:null,state:-1,onState:[],off:0,rtt:null,stream:null,ac:null,sess:null,voices:null,play:null,cur:"",onErr:null};
 const ytId=s=>{s=(s||"").trim();const m=s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|\/v\/)([\w-]{11})/)||s.match(/^([\w-]{11})$/);return m?m[1]:""};
 const clk=n=>`${n/60|0}:${String(Math.floor(n)%60).padStart(2,"0")}`;
 const mmss=n=>n?`${n/60|0}:${String(n%60).padStart(2,"0")}`:"?:??";
-// под что читаем: оригинал со словами (режим "orig") или сразу минус ("inst"); в итоге всегда играет минус
+// под что поём: оригинал со словами (режим "orig") или сразу минус ("inst"); в итоге всегда играет минус
 const recSrc=s=>s.mode==="orig"&&s.orig?s.orig:s.inst;
 // текст песни: либо LRC с таймкодами ([мм:сс.xx] строка), либо просто текст
 // Разметка секций: строка вида [Verse 1 | 2 line]. После «|» режим:
-//   full (вместе) · solo 1 / solo 2 (читает один) · N line (по N строк по очереди: 1 line, 2 line, 4 line…; swap = начинает второй)
+//   full (вместе) · solo 1 / solo 2 (поёт один) · N line (по N строк по очереди: 1 line, 2 line, 4 line…; swap = начинает второй)
 // Цвета: первый игрок бирюзовый, второй розовый, вместе жёлтый. Режим действует до следующей секции.
 const LRC_TS=/\[(\d+):(\d+(?:\.\d+)?)\]/g,LRC_META=/^\[(ar|ti|al|au|by|length|offset|re|ve|id|la|tool):/i;
 function lyrMode(s){const t=(s||"").toLowerCase().trim();if(!t)return{k:"n"};
@@ -498,12 +498,12 @@ function lyrParse(t){const secs=[],items=[];let sy=false,cur=-1,j=0;
   return{sy,L,D,col:secs.some(s=>s.mode.k!=="n")}}
 const lyNames=()=>{const s=S;return[0,1].map(i=>{const p=s.players[i];return p?(p.id===s.me?"Вы":p.name):(i?"друг":"Вы")})};
 const secDesc=(h,n)=>{const m=h.mode;return m.k==="f"?"вместе":m.k==="s"?"соло: "+n[m.who]:m.k==="d"?(m.n===1?"по строке":m.n<5?`по ${m.n} строки`:`по ${m.n} строк`)+": "+n[m.st]+" → "+n[1-m.st]:""};
-const lyrLeg=(ly,n)=>ly.col?`<div class="leg"><span class="c0">● ${esc(n[0])}</span><span class="c1">● ${esc(n[1])}</span><span class="cf">● вместе</span></div>`:"";
-const lyrInner=(ly,n)=>ly.D.map(d=>d.h?`<p class="h">${esc(d.h.name)}${d.h.mode.k!=="n"?` <small>· ${esc(secDesc(d.h,n))}</small>`:""}</p>`
-  :!d.x&&!ly.sy?`<p class="gap"></p>`:`<p class="c${d.c}" data-i="${d.i}">${d.x?esc(d.x):"♪"}</p>`).join("");
+const lyrLeg=(ly,n)=>ly.col&&!S.solo?`<div class="leg"><span class="c0">● ${esc(n[0])}</span><span class="c1">● ${esc(n[1])}</span><span class="cf">● вместе</span></div>`:"";
+const lyrInner=(ly,n)=>ly.D.map(d=>d.h?`<p class="h">${esc(d.h.name)}${d.h.mode.k!=="n"&&!S.solo?` <small>· ${esc(secDesc(d.h,n))}</small>`:""}</p>`
+  :!d.x&&!ly.sy?`<p class="gap"></p>`:`<p class="c${S.solo?"n":d.c}" data-i="${d.i}">${d.x?esc(d.x):"♪"}</p>`).join("");
 let _lyc={t:null,v:null};const lyrOf=ly=>{const t=ly&&ly.text||"";if(_lyc.t!==t)_lyc={t,v:lyrParse(t)};return _lyc.v};
 const lyoTxt=()=>{const o=ui.lyoff||0;return(o>0?"+":"")+o.toFixed(1)+" с"};
-function lyrBox(){const ly=ui.lyp;if(!ly||!ly.L.length)return`<div class="hp">Текста нет: читайте свой или то, что помните.</div>`;
+function lyrBox(){const ly=ui.lyp;if(!ly||!ly.L.length)return`<div class="hp">Текста нет: пойте свой или то, что помните.</div>`;
   const n=lyNames();return lyrLeg(ly,n)+`<div class="lyr" id="lyr">${lyrInner(ly,n)}</div>`}
 function lyrCtl(){const ly=ui.lyp;if(!ly||!ly.sy)return"";return`<div class="lyc"><button class="chip" id="lyem">Текст раньше</button><span id="lyo">${lyoTxt()}</span><button class="chip" id="lylt">Текст позже</button></div>`}
 // подсветка строки по времени t (сек на шкале записываемого видео); текст без таймкодов не подсвечивается
@@ -518,6 +518,7 @@ function lyPrev(){const b=el("lyprev");if(!b)return;const lp=lyrParse(ui.lyr||""
 function lyrInsert(sec){const ta=el("lyi");if(!ta)return;const v=ta.value,pos=ta.selectionStart??v.length,ls=v.lastIndexOf("\n",pos-1)+1;
   const num=sec==="Verse"?(v.match(/^\s*\[\s*Verse/gim)||[]).length+1:0,head=`[${sec}${num?" "+num:""} | ${lmText(ui.lm||"d2")}]\n`;
   ta.value=v.slice(0,ls)+head+v.slice(ls);ui.lyr=ta.value;try{ta.setSelectionRange(ls+head.length,ls+head.length)}catch(e){}lyPrev()}
+const soloBtn=(s,host)=>host&&s.players.length<2?`<button class="sec" id="rsolo" style="margin-top:8px">${s.solo?"👥 Играть вдвоём":"🎤 Играть одному"}</button>`:"";
 const rac=()=>{R.ac=R.ac||new(window.AudioContext||window.webkitAudioContext)();R.ac.resume();return R.ac};
 function ytLoad(){if(R.ytp)return R.ytp;
   R.ytp=new Promise((res,rej)=>{if(window.YT&&YT.Player)return res();
@@ -688,7 +689,7 @@ async function rvDownload(){const s=S,b=el("rvdl");if(b){b.disabled=true;b.textC
     D=Math.min(600,Math.max(1,Math.ceil(D)));const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new OC(1,Math.ceil(D*sr),sr);
     vs.forEach(v=>{const g=oc.createGain();g.gain.value=v.g;g.connect(oc.destination);const src=oc.createBufferSource();src.buffer=v.buf;src.connect(g);if(v.st>=0)src.start(v.st);else src.start(0,-v.st)});
     const out=await oc.startRendering(),f=out.getChannelData(0);let pk=0;for(let i=0;i<f.length;i++){const a=Math.abs(f[i]);if(a>pk)pk=a}
-    const blob=wavBlob(f,sr,pk>0?Math.min(4,.89/pk):1),name=(s.track.title||"track").replace(/[\\\/:*?"<>|]+/g,"").trim().slice(0,60)+" (читка).wav";
+    const blob=wavBlob(f,sr,pk>0?Math.min(4,.89/pk):1),name=(s.track.title||"track").replace(/[\\\/:*?"<>|]+/g,"").trim().slice(0,60)+" (караоке).wav";
     ui.dl={url:URL.createObjectURL(blob),blob,name,size:blob.size}}
   catch(e){ui.dl={err:"Не получилось собрать файл: "+e.message}}
   const bx=el("dlbox");if(bx){bx.innerHTML=dlHtml();const sh=el("rvsh");if(sh)sh.onclick=rvShare}const bb=el("rvdl");if(bb){bb.disabled=false;bb.textContent="⬇ Собрать голоса заново"}}
@@ -701,62 +702,63 @@ function reconR(s){const key=s.phase==="record"?s.gid+"/"+s.t0:"";
   if(s.phase!=="review"&&R.play)rvStop();
   if(s.phase==="review"&&ui.rvKey!==s.gid){ui.rvKey=s.gid;ui.rvpos=0;ui.moff=0;ui.dl=null;ui.rv={st:"load"};setTimeout(()=>rvLoad(S&&S.gid===s.gid?S:s),0)}}
 const FAQR=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
-  <h3>Суть</h3><p>Выбираем трек, вы вдвоём читаете его текст под музыку, голоса записываются, и в конце вы слушаете итог: ваши голоса поверх минуса.</p>
-  <h3>Как идёт игра</h3><p>Создатель комнаты ищет трек. Мы находим на YouTube оригинал и минус (инструментал или караоке), а также текст песни. Создатель выбирает, <b>под что читаем</b>: под оригинал со словами (проще, особенно вначале) или сразу под минус. Текст можно поправить или вставить свой. Дальше оба надевают наушники и жмут «Я готов»: трек загружается, идёт отсчёт, и музыка стартует у обоих. Запись идёт до конца трека, «Закончить» останавливает вашу запись раньше.</p>
+  <h3>Суть</h3><p>Выбираем трек, вы вдвоём поёте или читаете текст под музыку, голоса записываются, и в конце вы слушаете итог: ваши голоса поверх минуса.</p>
+  <h3>Соло</h3><p>Если друга нет рядом, в лобби (или перед «Я готов») нажмите «Играть одному»: вы поёте и слушаете итог сами. Если друг зайдёт по ссылке до начала записи, игра станет парной.</p>
+  <h3>Как идёт игра</h3><p>Создатель комнаты ищет трек. Мы находим на YouTube оригинал и минус (инструментал или караоке), а также текст песни. Создатель выбирает, <b>под что поём</b>: под оригинал со словами (проще, особенно вначале) или сразу под минус. Текст можно поправить или вставить свой. Дальше оба надевают наушники и жмут «Я готов»: трек загружается, идёт отсчёт, и музыка стартует у обоих. Запись идёт до конца трека, «Закончить» останавливает вашу запись раньше.</p>
   <h3>Текст</h3><p>Если у песни есть текст с таймкодами, строки подсвечиваются в такт. Идёт не вовремя: подвиньте «Текст раньше / позже». Без таймкодов текст просто лежит на экране.</p>
-  <h3>Разметка текста (караоке на двоих)</h3><p>В поле текста можно размечать секции строкой вида <b>[Verse 1 | 2 line]</b>. После «|» указывается, кто читает: <b>full</b> (вместе), <b>solo 1</b> или <b>solo 2</b> (читает один), <b>1 line / 2 line / 4 line</b> (по одной, две, четыре строки по очереди; <b>swap</b> начинает второй). Строки красятся в цвет читающего: у первого игрока бирюзовый, у второго розовый, вместе жёлтый. Кнопки Verse, Chorus, Bridge, Intro, Outro вставляют секцию с выбранным режимом над строкой, где стоит курсор.</p>
+  <h3>Разметка текста (караоке на двоих)</h3><p>В поле текста можно размечать секции строкой вида <b>[Verse 1 | 2 line]</b>. После «|» указывается, кто поёт: <b>full</b> (вместе), <b>solo 1</b> или <b>solo 2</b> (поёт один), <b>1 line / 2 line / 4 line</b> (по одной, две, четыре строки по очереди; <b>swap</b> начинает второй). Строки красятся в цвет поющего: у первого игрока бирюзовый, у второго розовый, вместе жёлтый. Кнопки Verse, Chorus, Bridge, Intro, Outro вставляют секцию с выбранным режимом над строкой, где стоит курсор.</p>
   <h3>Наушники обязательны</h3><p>Иначе музыка из динамиков попадёт в микрофон.</p>
-  <h3>Итог</h3><p>В итоге играет минус и ваши записи поверх него. Дорожку можно перематывать. Если вы читали под оригинал, а минус начинается не в тот же момент, подвиньте «Сдвиг минуса». Если голос идёт не в такт (например, из-за блютуз-наушников), подвиньте «сдвиг» у голоса. Голоса можно скачать файлом: минус из YouTube сохранить нельзя, поэтому в файл попадают только голоса, а наложить их на свою копию трека можно в любом редакторе.</p>
+  <h3>Итог</h3><p>В итоге играет минус и ваши записи поверх него. Дорожку можно перематывать. Если вы пели под оригинал, а минус начинается не в тот же момент, подвиньте «Сдвиг минуса». Если голос идёт не в такт (например, из-за блютуз-наушников), подвиньте «сдвиг» у голоса. Голоса можно скачать файлом: минус из YouTube сохранить нельзя, поэтому в файл попадают только голоса, а наложить их на свою копию трека можно в любом редакторе.</p>
   <h3>Если что-то не работает</h3><p>В лобби есть проверка микрофона. Если видео нельзя встроить, выберите другое. Часть версий в YouTube бывает недоступна.</p></div>`;
 function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0].id===s.me,mi=s.players.findIndex(p=>p.id===s.me),fr=s.players[1-mi]||{id:"",name:""},tr=s.track;
   const slot=`<div class="ytslot" id="ytslot">${ui.yterr?esc(ui.yterr):"Здесь появится плеер YouTube"}</div>`;
   const hd=(t)=>`<div class="top"><span>${t}</span>${faqB}</div>`;
   const tc=tr?`<div class="alb"><img src="${esc(tr.thumb)}"><div style="min-width:0"><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></div></div>`:"";
-  const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?`<span class="pch wait">ждём друга…</span>`:"");
+  const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?(s.solo?`<span class="pch">🎤 соло</span>`:`<span class="pch wait">ждём друга…</span>`):"");
   const hadq=document.activeElement&&document.activeElement.id==="q";let h;ui.lyp=lyrOf(s.lyrics);ui.lyk=-2;
   if(s.phase==="lobby"){
-    h=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span>${faqB}</div><h1>Читка</h1><div class="plr">${pl}</div>
+    h=`<div class="top"><button class="back" id="back">‹ Меню</button><span>Комната <b>${esc(s.code)}</b></span>${faqB}</div><h1>Караоке</h1><div class="plr">${pl}</div>
       ${host?`<div class="lbl">Трек</div>${ui.rbusy?`<p>Ищем оригинал и инструментал на YouTube…</p>`:`<input id="q" placeholder="Название трека или исполнитель" value="${esc(ui.q||"")}" oninput="onInput(this.value)" autocomplete="off"><div id="res">${resHtml()}</div>`}`:`<p>Ждём, пока ${esc(s.players[0].name)} выберет трек.</p>`}
-      ${mtHtml()}${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}`}
+      ${mtHtml()}${s.players.length<2?`<button class="sec" id="share">Позвать друга</button>`:""}${soloBtn(s,host)}`}
   else if(s.phase==="pick"){const c=s.cands||{orig:[],inst:[]};
     if(ui.pkey!==s.gid+"/"+(tr&&tr.id)){ui.pkey=s.gid+"/"+(tr&&tr.id);ui.pi=c.inst[0]?.vid||"";ui.po=c.orig[0]?.vid||"";ui.pmode=s.mode||"orig";ui.lyr=s.lyrics?.text||"";ui.mi="";ui.mo="";ui.bad={}}
-    if(!host)h=hd("Читка")+tc+`<p>${esc(s.players[0].name)} выбирает версии трека…</p>`;
+    if(!host)h=hd("Караоке")+tc+`<p>${esc(s.players[0].name)} выбирает версии трека…</p>`;
     else{const row=(x,k,sel)=>`<div class="vrow ${sel?"on":""} ${ui.bad?.[x.vid]?"bad":""}" data-pk="${k}" data-v="${x.vid}"><button class="pbtn" data-pv="${x.vid}">▶</button><div class="vt"><b>${esc(x.title)}</b><small>${esc(x.artist)} · ${mmss(x.dur)}</small></div></div>`;
       const man=(k)=>{const v=ui[k==="i"?"mi":"mo"],id=ytId(v),on=id&&ui["p"+k]===id;return`<input class="inp2" id="m${k}" placeholder="Или вставьте ссылку на YouTube" value="${esc(v||"")}" autocomplete="off">${v?`<div class="vrow ${on?"on":""}" data-pk="${k}" data-v="${id}" style="${id?"":"display:none"}"><button class="pbtn" data-pv="${id}">▶</button><div class="vt"><b>Видео по ссылке</b><small>${on?"выбрано":"нажмите, чтобы выбрать"}</small></div></div>${id?"":`<small style="color:var(--rose)">Это не похоже на ссылку YouTube</small>`}`:""}`};
       const io=ui.pmode==="inst",lp=lyrParse(ui.lyr),nm=lyNames(),same=s.lyrics&&ui.lyr.trim()===(s.lyrics.text||"").trim();
       const lsrc=!ui.lyr.trim()?" · не найден, вставьте свой":same?(lp.sy?" · найден, строки подсветятся в такт":" · найден, без таймкодов"):" · ваш текст";
-      const secO=`<div class="lbl">${io?"Оригинал (послушать заранее, не обязательно)":"Оригинал (под него читаем, со словами)"}</div>`+(c.orig.length?c.orig.map(x=>row(x,"o",ui.po===x.vid)).join(""):`<p>Не нашлось.</p>`)+man("o");
-      const secI=`<div class="lbl">${io?"Минус (под него читаем)":"Минус (будет играть в итоге)"}</div>`+(c.inst.length?c.inst.map(x=>row(x,"i",ui.pi===x.vid)).join(""):`<p>Подходящих версий не нашлось.</p>`)+man("i");
+      const secO=`<div class="lbl">${io?"Оригинал (послушать заранее, не обязательно)":"Оригинал (под него поём, со словами)"}</div>`+(c.orig.length?c.orig.map(x=>row(x,"o",ui.po===x.vid)).join(""):`<p>Не нашлось.</p>`)+man("o");
+      const secI=`<div class="lbl">${io?"Минус (под него поём)":"Минус (будет играть в итоге)"}</div>`+(c.inst.length?c.inst.map(x=>row(x,"i",ui.pi===x.vid)).join(""):`<p>Подходящих версий не нашлось.</p>`)+man("i");
       const okp=ui.pi&&(io||ui.po);
-      h=hd("Читка: версии")+tc+slot+(c.err?`<div class="hp">${esc(c.err)}</div>`:"")
-        +`<div class="lbl">Под что читаем</div><div class="seg" style="--n:2"><button class="chip ${io?"":"on"}" data-pm="orig">Оригинал</button><button class="chip ${io?"on":""}" data-pm="inst">Минус</button></div>
+      h=hd("Караоке: версии")+tc+slot+(c.err?`<div class="hp">${esc(c.err)}</div>`:"")
+        +`<div class="lbl">Под что поём</div><div class="seg" style="--n:2"><button class="chip ${io?"":"on"}" data-pm="orig">Оригинал</button><button class="chip ${io?"on":""}" data-pm="inst">Минус</button></div>
         <p style="font-size:13px;color:var(--dim);margin:6px 0 0">${io?"Сразу под минус: сложнее, слов в треке не слышно.":"Под оригинал со словами проще. В итоге ваши голоса наложатся на минус."}</p>`
         +(io?secI+secO:secO+secI)
         +`<div class="lbl">Текст песни${lsrc}</div>
-        <div class="seg" style="--n:3">${LMODES.map(([k,t])=>`<button class="chip ${(ui.lm||"d2")===k?"on":""}" data-lm="${k}">${t}</button>`).join("")}</div>
-        <small style="color:var(--dim);display:block;margin:6px 0">Кто читает: 1 — ${esc(nm[0])}, 2 — ${esc(nm[1])}. «По 2» значит по две строки по очереди. Выберите режим и нажмите секцию: она вставится над строкой, где стоит курсор.</small>
+        ${s.solo?"":`<div class="seg" style="--n:3">${LMODES.map(([k,t])=>`<button class="chip ${(ui.lm||"d2")===k?"on":""}" data-lm="${k}">${t}</button>`).join("")}</div>
+        <small style="color:var(--dim);display:block;margin:6px 0">Кто поёт: 1 — ${esc(nm[0])}, 2 — ${esc(nm[1])}. «По 2» значит по две строки по очереди. Выберите режим и нажмите секцию: она вставится над строкой, где стоит курсор.</small>
         <div class="seg" style="--n:5">${["Verse","Chorus","Bridge","Intro","Outro"].map(t=>`<button class="chip" data-ls="${t}">${t}</button>`).join("")}</div>
-        <textarea class="lyi" id="lyi" placeholder="Вставьте текст. Секции: [Verse 1 | 2 line], [Chorus | full]. Таймкоды LRC [01:23.45] подсвечивают строки в такт.">${esc(ui.lyr||"")}</textarea>
+        `}<textarea class="lyi" id="lyi" placeholder="Вставьте текст. Секции: [Verse 1 | 2 line], [Chorus | full]. Таймкоды LRC [01:23.45] подсвечивают строки в такт.">${esc(ui.lyr||"")}</textarea>
         <div id="lyprev">${(ui.lyr||"").trim()?lyrLeg(lp,nm)+`<div class="lyr" style="max-height:28vh">${lyrInner(lp,nm)}</div>`:""}</div>
         <button class="main" id="pok" ${okp?"":"disabled"} style="margin-top:12px">Дальше</button><button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`}}
   else if(s.phase==="ready"){const nm=x=>esc(x.title);
-    h=hd("Читка")+tc+slot+`<div class="lbl">Версии</div>
-      <div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.inst.vid}">▶</button><div class="vt"><b>${nm(s.inst)}</b><small>минус${s.inst.dur?" · "+mmss(s.inst.dur):""} · ${s.mode==="orig"?"играет в итоге":"под него читаем"}</small></div></div>
-      ${s.orig?`<div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.orig.vid}">▶</button><div class="vt"><b>${nm(s.orig)}</b><small>${s.mode==="inst"?"оригинал, послушать заранее":"оригинал · под него читаем"}</small></div></div>`:""}
-      <div class="hp">🎧 Наденьте наушники. Читаем под ${s.mode==="orig"?"оригинал":"минус"}, запись идёт до конца трека, свою можно остановить раньше.<br><small style="color:var(--dim)">Текст: ${s.lyrics?(ui.lyp.sy?"есть, строки подсветятся в такт":"есть, без подсветки"):"нет"}</small></div>
-      <div class="plr"><span class="pch ${s.my_ready?"":"wait"}">${s.my_ready?"✓ Вы готовы":"Вы не готовы"}</span><span class="pch ${s.fr_ready?"":"wait"}">${s.fr_ready?`✓ ${esc(fr.name)} готов(а)`:`${esc(fr.name)}: ещё не готов(а)`}</span></div>
+    h=hd("Караоке")+tc+slot+`<div class="lbl">Версии</div>
+      <div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.inst.vid}">▶</button><div class="vt"><b>${nm(s.inst)}</b><small>минус${s.inst.dur?" · "+mmss(s.inst.dur):""} · ${s.mode==="orig"?"играет в итоге":"под него поём"}</small></div></div>
+      ${s.orig?`<div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.orig.vid}">▶</button><div class="vt"><b>${nm(s.orig)}</b><small>${s.mode==="inst"?"оригинал, послушать заранее":"оригинал · под него поём"}</small></div></div>`:""}
+      <div class="hp">🎧 Наденьте наушники. Поём под ${s.mode==="orig"?"оригинал":"минус"}, запись идёт до конца трека, свою можно остановить раньше.<br><small style="color:var(--dim)">Текст: ${s.lyrics?(ui.lyp.sy?"есть, строки подсветятся в такт":"есть, без подсветки"):"нет"}</small></div>
+      <div class="plr"><span class="pch ${s.my_ready?"":"wait"}">${s.my_ready?"✓ Вы готовы":"Вы не готовы"}</span>${s.solo?"":`<span class="pch ${s.fr_ready?"":"wait"}">${s.fr_ready?`✓ ${esc(fr.name)} готов(а)`:`${esc(fr.name)}: ещё не готов(а)`}</span>`}</div>
       ${ui.rerr?`<p class="err">${esc(ui.rerr)}</p>`:""}
-      <button class="main" id="rready" ${s.players.length<2?"disabled":""}>${s.my_ready?"Отменить готовность":s.players.length<2?"Ждём друга…":"Я готов"}</button>
+      <button class="main" id="rready" ${s.players.length<2&&!s.solo?"disabled":""}>${s.my_ready?"Отменить готовность":s.players.length<2&&!s.solo?"Ждём друга…":"Я готов"}</button>${soloBtn(s,host)}
       ${host?`<button class="sec" id="rpick" style="margin-top:8px">Изменить версии</button>`:""}`}
   else if(s.phase==="record"){const q=ui.rq||{st:"wait"};
     h=hd("Запись")+slot+`<div class="cd" id="cd">…</div><p style="text-align:center;margin:0" id="cdt">${esc(tr.title)}</p>
       <div class="pbar"><i id="pbar"></i></div><small id="ptime" style="color:var(--dim)"></small>${lyrBox()}${lyrCtl()}
       ${q.st==="late"?`<p class="err">Запись уже началась без вас. Нажмите «Отмена», чтобы вернуться и начать заново.</p>`:""}
       ${q.st==="fail"?`<p class="err">${esc(q.msg||"Ошибка записи")}</p>`:""}
-      ${q.st==="up"?`<p>Загружаем запись…</p>`:""}${q.st==="sent"?`<p>✓ Ваша запись сохранена. ${s.done[fr.id]?"":`Ждём ${esc(fr.name)}…`}</p>`:""}
-      <div class="plr"><span class="pch ${s.done[s.me]?"":"wait"}">${s.done[s.me]?"✓ Вы записали":"Вы читаете"}</span><span class="pch ${s.done[fr.id]?"":"wait"}">${s.done[fr.id]?`✓ ${esc(fr.name)} записал(а)`:`${esc(fr.name)} читает`}</span></div>
+      ${q.st==="up"?`<p>Загружаем запись…</p>`:""}${q.st==="sent"?`<p>✓ Ваша запись сохранена. ${s.done[fr.id]||s.solo?"":`Ждём ${esc(fr.name)}…`}</p>`:""}
+      <div class="plr"><span class="pch ${s.done[s.me]?"":"wait"}">${s.done[s.me]?"✓ Вы записали":"Вы поёте"}</span>${s.solo?"":`<span class="pch ${s.done[fr.id]?"":"wait"}">${s.done[fr.id]?`✓ ${esc(fr.name)} записал(а)`:`${esc(fr.name)} поёт`}</span>`}</div>
       ${q.st==="rec"?`<button class="main" id="rstop">Закончить свою запись</button>`:""}
-      ${q.st==="sent"&&!s.done[fr.id]?`<button class="sec" id="rskip" style="margin-top:8px">Не ждать друга</button>`:""}
+      ${q.st==="sent"&&!s.done[fr.id]&&!s.solo?`<button class="sec" id="rskip" style="margin-top:8px">Не ждать друга</button>`:""}
       <button class="sec" id="rcancel" style="margin-top:8px">Отмена</button>`}
   else{const rv=ui.rv||{st:"load"},nn=Object.keys(s.recs).length,D=Math.max(1,Math.round(rvDur())),ps=ui.rvpos||0,mo=s.mode==="orig";
     h=hd("Итог")+`<h1>Слушаем</h1>${tc}${slot}`
@@ -767,7 +769,7 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       <div class="lbl">Громкость и сдвиг</div><div class="mx"><span>Минус</span><input type="range" id="vi" min="0" max="100" value="${ui.vol.inst}">
       ${mo?`<span>Сдвиг минуса <b id="rvmol" style="color:var(--teal)">${(ui.moff||0).toFixed(2)} с</b></span><input type="range" id="rvmo" min="-15" max="15" step="0.05" value="${ui.moff||0}">`:""}
       ${s.players.map(p=>s.recs[p.id]?`<span>${esc(p.id===s.me?"Вы":p.name)}</span><input type="range" data-vv="${p.id}" min="0" max="100" value="${ui.vol.v[p.id]??100}"><span style="color:var(--dim)">сдвиг, мс</span><input type="range" data-nv="${p.id}" min="-500" max="500" step="10" value="${ui.nudge[p.id]||0}">`:"").join("")}</div>
-      <p style="font-size:13px;color:var(--dim)">${mo?"Читали под оригинал, а играет минус. Если он начинается не в тот же момент, подвиньте «Сдвиг минуса»: голоса поедут вместе с ним. ":""}Если голос идёт не в такт, подвиньте «сдвиг». Дорожку можно перематывать.</p>
+      <p style="font-size:13px;color:var(--dim)">${mo?"Пели под оригинал, а играет минус. Если он начинается не в тот же момент, подвиньте «Сдвиг минуса»: голоса поедут вместе с ним. ":""}Если голос идёт не в такт, подвиньте «сдвиг». Дорожку можно перематывать.</p>
       <div class="lbl">Скачать</div><button class="sec" id="rvdl">⬇ Собрать голоса в файл (WAV)</button><div id="dlbox">${dlHtml()}</div>
       <small style="color:var(--dim)">В файл попадают ваши голоса с текущими громкостью и сдвигами, от начала трека. Минус из YouTube сохранить нельзя: наложите файл на свою копию трека в любом редакторе.</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
       +`<button class="sec" id="rback" style="margin-top:12px">Ещё раз, тот же трек</button>${host?`<button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`:""}<button class="sec" id="home" style="margin-top:8px">В меню</button>`}
@@ -775,7 +777,7 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
   if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}
   const on=(i,f)=>el(i)&&(el(i).onclick=f),Q=sel=>document.querySelectorAll(sel);
   on("faq",faq);on("back",menu);on("home",menu);on("mtb",micTest);
-  on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Почитаем под трек?")):navigator.clipboard.writeText(l)});
+  on("share",()=>{const l=s.link?`${s.link}?startapp=${s.code}`:`${location.origin}/?room=${s.code}`;tg?tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(l)+"&text="+encodeURIComponent("Споём под трек?")):navigator.clipboard.writeText(l)});
   on("res",e=>{const r=e.target.closest("[data-i]");if(!r)return;const c=ui.res[+r.dataset.i];ui.rbusy=true;ui.res=[];ui.q="";drawR();
     api("r/track",{code,track:c}).catch(e=>alert(e.message)).finally(()=>{ui.rbusy=false;prev="";tick()})});
   Q(".vrow[data-pk]").forEach(o=>o.onclick=e=>{if(e.target.closest(".pbtn"))return;const v=o.dataset.v;if(!v)return;ui["p"+o.dataset.pk]=v;drawR()});
@@ -785,7 +787,7 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
   Q("[data-ls]").forEach(o=>o.onclick=()=>lyrInsert(o.dataset.ls));
   ["i","o"].forEach(k=>{const e=el("m"+k);if(!e)return;e.onchange=()=>{ui["m"+k]=e.value;const id=ytId(e.value);if(id)ui["p"+k]=id;drawR()}});
   on("pok",()=>api("r/pick",{code,inst:ui.pi,orig:ui.po||"",mode:ui.pmode||"orig",lyrics:ui.lyr||""}).then(()=>{prev="";tick()}).catch(e=>alert(e.message)));
-  on("rnew",()=>act("r/new",{code}));on("rpick",()=>act("r/repick",{code}));on("rback",()=>act("r/back",{code}));on("rcancel",()=>act("r/back",{code}));on("rskip",()=>act("r/skip",{code}));
+  on("rsolo",()=>act("r/solo",{code,on:!s.solo}));on("rnew",()=>act("r/new",{code}));on("rpick",()=>act("r/repick",{code}));on("rback",()=>act("r/back",{code}));on("rcancel",()=>act("r/back",{code}));on("rskip",()=>act("r/skip",{code}));
   on("rready",async()=>{ui.rerr="";const b=el("rready");
     if(s.my_ready){return act("r/ready",{code,ready:false})}
     b.disabled=true;b.textContent="Готовим плеер и микрофон…";
@@ -807,7 +809,7 @@ function rTick(){const s=S;if(!s||s.game!=="read"||s.phase!=="record")return;con
   const left=(s.t0*1000-R.off-Date.now())/1000;
   if(left>0){cd.className="cd";cd.textContent=Math.ceil(left);const t=el("cdt");if(t)t.textContent="Приготовьтесь: "+s.track.title}
   else{const q=ui.rq&&ui.rq.st,t=el("cdt");
-    if(q==="rec"){cd.className="cd go";cd.textContent="Читайте!";if(t)t.textContent=s.track.title}
+    if(q==="rec"){cd.className="cd go";cd.textContent="Поём!";if(t)t.textContent=s.track.title}
     else if(q==="fail"||q==="late"){cd.className="cd";cd.textContent="!"}
     else if(q==="up"||q==="sent"){cd.className="cd";cd.textContent="✓"}
     else{cd.className="cd";cd.textContent="♪";if(t)t.textContent="Запускаем трек…"}}}
@@ -843,7 +845,7 @@ function music(){$.innerHTML=`<div class="top"><button class="back" id="back">�
     <div class="game" id="gw"><div class="gi">🌊</div><div><b>Волна</b><br><small>Кидай трек, друг угадывает, где он на шкале</small></div></div>
     <div class="game" id="gm2"><div class="gi">🤝</div><div><b>Совпадение</b><br><small>Тема на двоих: выбираем треки и сближаемся</small></div></div>
     <div class="game" id="ga"><div class="gi">🏆</div><div><b>Топ альбома</b><br><small>Турнир треков или личный топ: сравниваем вкусы</small></div></div>
-    <div class="game" id="gr"><div class="gi">🎤</div><div><b>Читка</b><br><small>Читаем под инструментал и слушаем, что получилось</small></div></div>${foot()}`;
+    <div class="game" id="gr"><div class="gi">🎤</div><div><b>Караоке</b><br><small>Поём под трек с текстом, слушаем итог. Можно и одному</small></div></div>${foot()}`;
   bindSnd();el("back").onclick=menu;el("gw").onclick=()=>enter(rnd(),true,"wave");el("gm2").onclick=()=>enter(rnd(),true,"match");el("ga").onclick=()=>enter(rnd(),true,"album");el("gr").onclick=()=>enter(rnd(),true,"read")}
 const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.end-Date.now())/1000));t.textContent="⏱ "+l+" с";t.className=l<=10?"neg":""}};
 setInterval(tm,250);
