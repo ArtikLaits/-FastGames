@@ -991,66 +991,92 @@ def rblank(code):
                 ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl=None)
 
 
+# Минусы храним на диске (не в Supabase — base64 в JSON отваливается по размеру/таймауту).
+_INST_DIR = os.path.join(tempfile.gettempdir(), "volna_inst")
+os.makedirs(_INST_DIR, exist_ok=True)
+_INST_MIME = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/webm",
+              "mp3": "audio/mpeg", "ogg": "audio/ogg", "wav": "audio/wav"}
+
+
+def _inst_paths(code: str, vid: str):
+    """Префикс файлов для комнаты+vid. Ищем любой существующий audio.* """
+    base = os.path.join(_INST_DIR, f"{code}_{vid}")
+    for ext in ("m4a", "webm", "mp3", "opus", "mp4", "ogg", "wav"):
+        pth = f"{base}.{ext}"
+        if os.path.isfile(pth) and os.path.getsize(pth) > 1000:
+            return pth, _INST_MIME.get(ext, "audio/mp4")
+    return f"{base}.m4a", "audio/mp4"
+
+
+def _set_inst_dl(code: str, vid: str, status: str):
+    try:
+        r = load(code)
+        if r and r.get("game") == "read" and (r.get("inst") or {}).get("vid") == vid:
+            r["inst_dl"] = status
+            save(r)
+    except Exception as e:
+        print(f"INST status save FAIL {code}: {e}", flush=True)
+
+
 def _dl_inst_worker(code: str, vid: str, gid: int):
-    """Фоновая загрузка минуса через yt-dlp → сохраняем в Supabase как CODE~inst."""
-    import base64 as b64
+    """Фоновая загрузка минуса через yt-dlp → файл на диске."""
     try:
         from yt_dlp import YoutubeDL
-        with tempfile.TemporaryDirectory() as td:
-            outtmpl = os.path.join(td, "audio.%(ext)s")
-            opts = {
-                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-                "outtmpl": outtmpl,
-                "quiet": True,
-                "no_warnings": True,
-                "noprogress": True,
-                "socket_timeout": 30,
-                "retries": 3,
-            }
-            with YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=True)
-            # найти скачанный файл
-            path = None
-            for f in os.listdir(td):
-                if f.startswith("audio."):
-                    path = os.path.join(td, f)
-                    break
-            if not path or not os.path.isfile(path):
-                raise RuntimeError("yt-dlp не создал файл")
-            with open(path, "rb") as fh:
-                body = fh.read()
-            if len(body) < 1000 or len(body) > 25_000_000:
-                raise RuntimeError(f"неожиданный размер {len(body)}")
-            ext = os.path.splitext(path)[1].lstrip(".").lower() or "m4a"
-            mime = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/webm",
-                    "mp3": "audio/mpeg", "ogg": "audio/ogg"}.get(ext, "audio/mp4")
-            save({"code": f"{code}~inst", "b": b64.b64encode(body).decode(), "mime": mime,
-                  "vid": vid, "gid": gid, "size": len(body)})
-        # обновить статус в комнате
-        try:
-            r = load(code)
-            if r and r.get("game") == "read" and r.get("inst", {}).get("vid") == vid:
-                r["inst_dl"] = "ok"
-                save(r)
-        except Exception:
-            pass
-        print(f"INST DL ok {code} {vid} {len(body)}b", flush=True)
+        # уже скачан?
+        path, _ = _inst_paths(code, vid)
+        if os.path.isfile(path) and os.path.getsize(path) > 1000:
+            _set_inst_dl(code, vid, "ok")
+            print(f"INST DL cache hit {code} {vid}", flush=True)
+            return
+        outtmpl = os.path.join(_INST_DIR, f"{code}_{vid}.%(ext)s")
+        opts = {
+            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+            "outtmpl": outtmpl,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "socket_timeout": 60,
+            "retries": 5,
+            "fragment_retries": 5,
+            "extractor_args": {"youtube": {"player_client": ["android", "web", "ios", "mweb"]}},
+        }
+        # Cookies из env: без них YouTube с Render почти всегда отвечает "Sign in to confirm you're not a bot"
+        cookies = (os.getenv("YTDLP_COOKIES") or "").strip()
+        cookiefile = None
+        if cookies:
+            cookiefile = os.path.join(_INST_DIR, "_cookies.txt")
+            with open(cookiefile, "w", encoding="utf-8") as cf:
+                if not cookies.startswith("#"):
+                    cf.write("# Netscape HTTP Cookie File\n")
+                cf.write(cookies if cookies.endswith("\n") else cookies + "\n")
+            opts["cookiefile"] = cookiefile
+        with YoutubeDL(opts) as ydl:
+            ydl.download([f"https://www.youtube.com/watch?v={vid}"])
+        path, mime = _inst_paths(code, vid)
+        if not os.path.isfile(path) or os.path.getsize(path) < 1000:
+            raise RuntimeError("yt-dlp не создал файл")
+        size = os.path.getsize(path)
+        _set_inst_dl(code, vid, "ok")
+        print(f"INST DL ok {code} {vid} {size}b {mime}", flush=True)
     except Exception as e:
-        print(f"INST DL FAIL {code} {vid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
-        try:
-            r = load(code)
-            if r and r.get("game") == "read" and r.get("inst", {}).get("vid") == vid:
-                r["inst_dl"] = "err"
-                save(r)
-        except Exception:
-            pass
+        print(f"INST DL FAIL {code} {vid}: {type(e).__name__}: {str(e)[:300]}", flush=True)
+        _set_inst_dl(code, vid, "err")
 
 
 def start_inst_dl(r):
-    """Запускает фоновую загрузку минуса, если ещё не запущена для этого vid/gid."""
+    """Запускает фоновую загрузку минуса, если ещё не запущена для этого vid."""
     inst = r.get("inst") or {}
     vid = inst.get("vid") or ""
-    if not vid or r.get("inst_dl") in ("ok", "pending"):
+    if not vid:
+        return
+    # уже есть файл — сразу ok
+    path, _ = _inst_paths(r["code"], vid)
+    if os.path.isfile(path) and os.path.getsize(path) > 1000:
+        if r.get("inst_dl") != "ok":
+            r["inst_dl"] = "ok"
+            save(r)
+        return
+    if r.get("inst_dl") == "pending":
         return
     r["inst_dl"] = "pending"
     save(r)
@@ -1381,24 +1407,31 @@ def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
 
 @app.get("/api/r/inst")
 def r_inst_get(code: str, x_init: str = Header("")):
-    """Скачанный минус (аудиофайл). Появляется после фоновой загрузки yt-dlp."""
+    """Скачанный минус (аудиофайл с диска). Если фон ещё не успел — качаем синхронно один раз."""
     u = auth(x_init)
     r = r_room(code, u["id"])
     if r["phase"] not in ("review", "record", "ready"):
         raise HTTPException(404, "Минуса нет")
-    try:
-        resp = http.get(SB_URL, params={"code": "eq." + f"{r['code']}~inst", "select": "data"})
-    except httpx.HTTPError:
-        raise HTTPException(502, "База недоступна")
-    rows = [] if resp.is_error else resp.json()
-    if not rows:
-        raise HTTPException(404, "Минус ещё качается или недоступен")
-    d = rows[0]["data"]
-    # проверяем, что это именно текущий vid
-    if d.get("vid") and r.get("inst") and d["vid"] != r["inst"].get("vid"):
-        raise HTTPException(404, "Минус устарел, качается новый")
-    return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/mp4",
-                    headers={"Cache-Control": "no-store", "Content-Disposition": "inline"})
+    inst = r.get("inst") or {}
+    vid = inst.get("vid") or ""
+    if not vid:
+        raise HTTPException(404, "Минус не выбран")
+    path, mime = _inst_paths(code, vid)
+    if not (os.path.isfile(path) and os.path.getsize(path) > 1000):
+        # фоновая загрузка не успела / упала — пробуем скачать сейчас (в review это ок)
+        print(f"INST on-demand start {code} {vid}", flush=True)
+        try:
+            _dl_inst_worker(code, vid, r.get("gid", 0))
+        except Exception as e:
+            print(f"INST on-demand FAIL: {e}", flush=True)
+        path, mime = _inst_paths(code, vid)
+    if not (os.path.isfile(path) and os.path.getsize(path) > 1000):
+        raise HTTPException(404, "Минус ещё качается или yt-dlp не смог скачать")
+    with open(path, "rb") as fh:
+        body = fh.read()
+    return Response(content=body, media_type=mime,
+                    headers={"Cache-Control": "no-store", "Content-Disposition": "inline",
+                             "Content-Length": str(len(body))})
 
 
 @app.post("/api/r/skip")

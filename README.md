@@ -18,6 +18,7 @@
    - `SUPABASE_SERVICE_KEY` = service_role ключ
    - `BOT_TOKEN` = токен бота (на первом запуске можно не задавать — тогда работает режим проверки без Telegram)
    - `APP_LINK` = `https://t.me/<бот>/volna` (после шага 3)
+   - `YTDLP_COOKIES` = (опционально, но **нужно для скачивания минуса**) cookies YouTube в формате Netscape. Без них YouTube с Render отвечает «Sign in to confirm you're not a bot», минус не скачается, в итоге останется YouTube-плеер.
 4. Получите адрес вида `https://volna.onrender.com`.
 
 ## 3. Telegram
