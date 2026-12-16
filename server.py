@@ -1419,6 +1419,41 @@ def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
     return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/webm", headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/r/inst/fetch")
+def r_inst_fetch(b: Code, x_init: str = Header("")):
+    """Ручной запуск скачивания минуса. Всегда отвечает JSON: {ok, err, size, inst_dl}."""
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r["phase"] not in ("review", "record", "ready"):
+        return {"ok": False, "err": "Сейчас минус качать нельзя", "size": 0, "inst_dl": r.get("inst_dl")}
+    inst = r.get("inst") or {}
+    vid = inst.get("vid") or ""
+    if not vid:
+        return {"ok": False, "err": "Минус не выбран", "size": 0, "inst_dl": None}
+    path, mime = _inst_paths(b.code, vid)
+    if os.path.isfile(path) and os.path.getsize(path) > 1000:
+        _set_inst_dl(b.code, vid, "ok")
+        return {"ok": True, "err": "", "size": os.path.getsize(path), "inst_dl": "ok", "mime": mime}
+    # сброс прошлого err и качаем синхронно
+    try:
+        r["inst_dl"] = "pending"
+        r["inst_err"] = None
+        save(r)
+    except Exception:
+        pass
+    print(f"INST manual fetch {b.code} {vid}", flush=True)
+    _dl_inst_worker(b.code, vid, r.get("gid", 0))
+    path, mime = _inst_paths(b.code, vid)
+    try:
+        r2 = load(b.code) or r
+    except Exception:
+        r2 = r
+    if os.path.isfile(path) and os.path.getsize(path) > 1000:
+        return {"ok": True, "err": "", "size": os.path.getsize(path), "inst_dl": "ok", "mime": mime}
+    return {"ok": False, "err": (r2.get("inst_err") or "yt-dlp не смог скачать").strip(),
+            "size": 0, "inst_dl": r2.get("inst_dl") or "err"}
+
+
 @app.get("/api/r/inst")
 def r_inst_get(code: str, x_init: str = Header("")):
     """Скачанный минус (аудиофайл с диска). Если фон ещё не успел — качаем синхронно один раз."""
