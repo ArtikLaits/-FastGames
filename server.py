@@ -1097,46 +1097,69 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
     """Фоновая загрузка минуса через yt-dlp → файл на диске."""
     try:
         from yt_dlp import YoutubeDL
-        # уже скачан?
         path, _ = _inst_paths(code, vid)
         if os.path.isfile(path) and os.path.getsize(path) > 1000:
             _set_inst_dl(code, vid, "ok")
             print(f"INST DL cache hit {code} {vid}", flush=True)
             return
-        outtmpl = os.path.join(_INST_DIR, f"{code}_{vid}.%(ext)s")
-        opts = {
-            # без жёсткого фильтра по ext — иначе "Requested format is not available"
-            "format": "bestaudio/best",
-            "format_sort": ["aext:m4a", "aext:webm", "aext:mp3", "abr", "acodec"],
-            "outtmpl": outtmpl,
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
-            "socket_timeout": 60,
-            "retries": 5,
-            "fragment_retries": 5,
-            "extractor_args": {"youtube": {"player_client": ["android", "ios", "web", "mweb"]}},
-        }
-        # Cookies: YTDLP_COOKIES_B64 (предпочтительно) или YTDLP_COOKIES
-        cookiefile = _write_cookies_file()
-        if cookiefile:
-            opts["cookiefile"] = cookiefile
 
-        with YoutubeDL(opts) as ydl:
-            ydl.download([f"https://www.youtube.com/watch?v={vid}"])
-        path, mime = _inst_paths(code, vid)
-        if not os.path.isfile(path) or os.path.getsize(path) < 1000:
-            raise RuntimeError("yt-dlp не создал файл")
-        size = os.path.getsize(path)
-        _set_inst_dl(code, vid, "ok")
-        print(f"INST DL ok {code} {vid} {size}b {mime}", flush=True)
+        cookiefile = _write_cookies_file()
+        print(f"INST cookies path={cookiefile!r} exists={bool(cookiefile and os.path.isfile(cookiefile))}", flush=True)
+
+        outtmpl = os.path.join(_INST_DIR, f"{code}_{vid}.%(ext)s")
+        url = f"https://www.youtube.com/watch?v={vid}"
+        # несколько стратегий: cookies + разные player_client
+        attempts = [
+            ["android", "ios", "web"],
+            ["web", "mweb"],
+            ["tv", "android"],
+            ["ios"],
+        ]
+        last_err = None
+        for clients in attempts:
+            opts = {
+                "format": "bestaudio/best",
+                "outtmpl": outtmpl,
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+                "socket_timeout": 60,
+                "retries": 3,
+                "fragment_retries": 3,
+                "extractor_args": {"youtube": {"player_client": clients}},
+            }
+            if cookiefile:
+                opts["cookiefile"] = cookiefile
+            print(f"INST try clients={clients} cookie={bool(cookiefile)}", flush=True)
+            try:
+                with YoutubeDL(opts) as ydl:
+                    ydl.download([url])
+                path, mime = _inst_paths(code, vid)
+                if os.path.isfile(path) and os.path.getsize(path) > 1000:
+                    size = os.path.getsize(path)
+                    _set_inst_dl(code, vid, "ok")
+                    print(f"INST DL ok {code} {vid} {size}b {mime} clients={clients}", flush=True)
+                    return
+            except Exception as e:
+                last_err = e
+                print(f"INST try FAIL clients={clients}: {type(e).__name__}: {str(e)[:180]}", flush=True)
+                # подчистить частичный файл
+                for ext in ("m4a", "webm", "mp3", "opus", "mp4", "ogg", "part", "ytdl"):
+                    pth = f"{os.path.join(_INST_DIR, f'{code}_{vid}')}.{ext}"
+                    if os.path.isfile(pth):
+                        try:
+                            os.remove(pth)
+                        except OSError:
+                            pass
+
+        raise last_err or RuntimeError("yt-dlp не создал файл")
     except Exception as e:
         msg = f"{type(e).__name__}: {str(e)[:400]}"
         print(f"INST DL FAIL {code} {vid}: {msg}", flush=True)
         low = str(e).lower()
         if "sign in" in low or "not a bot" in low or "confirm you" in low:
-            human = "YouTube: Sign in to confirm you're not a bot. Cookies не приняты или протухли. " + msg
-        elif "cookie" in low:
+            human = "YouTube: Sign in to confirm you're not a bot. Cookies не приняты с IP Render или протухли. " + msg
+        elif "cookie" in low or "read-only" in low:
             human = "Ошибка cookies: " + msg
         elif "format is not available" in low or "requested format" in low:
             human = "Нет аудиоформата у этого видео. Выбери другую версию минуса. " + msg
