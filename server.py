@@ -1019,6 +1019,74 @@ def _set_inst_dl(code: str, vid: str, status: str, err: str = ""):
         print(f"INST status save FAIL {code}: {e}", flush=True)
 
 
+
+def _write_cookies_file():
+    """Cookies для yt-dlp.
+    Порядок:
+      1) YTDLP_COOKIES_FILE = путь к netscape-файлу (Render Secret File)
+      2) /etc/secrets/cookies.txt или /etc/secrets/youtube_cookies.txt
+      3) YTDLP_COOKIES_B64
+      4) YTDLP_COOKIES (текст)
+    """
+    candidates = []
+    env_path = (os.getenv("YTDLP_COOKIES_FILE") or "").strip()
+    if env_path:
+        candidates.append(env_path)
+    candidates += [
+        "/etc/secrets/cookies.txt",
+        "/etc/secrets/youtube_cookies.txt",
+        "/etc/secrets/ytdlp_cookies.txt",
+    ]
+    for cpath in candidates:
+        if cpath and os.path.isfile(cpath) and os.path.getsize(cpath) > 50:
+            print(f"INST cookies: файл {cpath} ({os.path.getsize(cpath)}b)", flush=True)
+            return cpath
+
+    raw_b64 = (os.getenv("YTDLP_COOKIES_B64") or "").strip().replace("\n", "").replace("\r", "").replace(" ", "")
+    raw = (os.getenv("YTDLP_COOKIES") or "").strip()
+    body = ""
+    if raw_b64:
+        try:
+            body = base64.b64decode(raw_b64).decode("utf-8", errors="replace")
+        except Exception as e:
+            print(f"INST cookies B64 decode FAIL: {e}", flush=True)
+            body = ""
+    elif raw:
+        body = raw
+    if not body:
+        print("INST cookies: нет Secret File / YTDLP_COOKIES_B64 / YTDLP_COOKIES", flush=True)
+        return None
+    lines = []
+    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            lines.append(line)
+            continue
+        if "\t" in line:
+            parts = line.split("\t")
+        else:
+            parts = line.split()
+        if len(parts) >= 7:
+            domain, flag, path, secure, exp, name = parts[:6]
+            value = "\t".join(parts[6:]) if "\t" in line else " ".join(parts[6:])
+            lines.append("\t".join([domain, flag, path, secure, exp, name, value]))
+        else:
+            lines.append(line)
+    if not any(not l.startswith("#") for l in lines):
+        print("INST cookies: файл пустой после разбора", flush=True)
+        return None
+    path = os.path.join(_INST_DIR, "_cookies.txt")
+    with open(path, "w", encoding="utf-8") as cf:
+        if not lines[0].startswith("#"):
+            cf.write("# Netscape HTTP Cookie File\n")
+        cf.write("\n".join(lines) + "\n")
+    n = sum(1 for l in lines if not l.startswith("#"))
+    print(f"INST cookies: записано {n} шт → {path}", flush=True)
+    return path
+
+
 def _dl_inst_worker(code: str, vid: str, gid: int):
     """Фоновая загрузка минуса через yt-dlp → файл на диске."""
     try:
@@ -1043,16 +1111,11 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
             "fragment_retries": 5,
             "extractor_args": {"youtube": {"player_client": ["android", "ios", "web", "mweb"]}},
         }
-        # Cookies из env: без них YouTube с Render почти всегда отвечает "Sign in to confirm you're not a bot"
-        cookies = (os.getenv("YTDLP_COOKIES") or "").strip()
-        cookiefile = None
-        if cookies:
-            cookiefile = os.path.join(_INST_DIR, "_cookies.txt")
-            with open(cookiefile, "w", encoding="utf-8") as cf:
-                if not cookies.startswith("#"):
-                    cf.write("# Netscape HTTP Cookie File\n")
-                cf.write(cookies if cookies.endswith("\n") else cookies + "\n")
+        # Cookies: YTDLP_COOKIES_B64 (предпочтительно) или YTDLP_COOKIES
+        cookiefile = _write_cookies_file()
+        if cookiefile:
             opts["cookiefile"] = cookiefile
+
         with YoutubeDL(opts) as ydl:
             ydl.download([f"https://www.youtube.com/watch?v={vid}"])
         path, mime = _inst_paths(code, vid)
@@ -1067,9 +1130,9 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
         # короткая человеческая ошибка
         low = str(e).lower()
         if "sign in" in low or "not a bot" in low or "confirm you" in low:
-            human = "YouTube требует cookies (Sign in to confirm you're not a bot). Добавь YTDLP_COOKIES на Render."
+            human = "YouTube требует cookies. Поставь YTDLP_COOKIES_B64 (base64 от netscape-файла) на Render."
         elif "cookie" in low:
-            human = "Проблема с cookies. Обнови YTDLP_COOKIES (экспорт из браузера)."
+            human = "Проблема с cookies. Обнови YTDLP_COOKIES_B64 (свежий экспорт → base64)."
         elif "format is not available" in low or "requested format" in low:
             human = "Нет подходящего аудиоформата у этого видео. Попробуй другую версию минуса."
         elif "403" in low or "forbidden" in low:
