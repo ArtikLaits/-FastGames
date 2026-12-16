@@ -234,6 +234,11 @@ def join(b: JoinIn, x_init: str = Header("")):
     return view(r, u["id"])
 
 
+from datetime import datetime, timezone
+
+_START_TIME = time.time()
+_APP_VERSION = "1.0.0"
+
 @app.get("/api/health")
 def health():
     """Проверка живости сервера и базы."""
@@ -243,7 +248,16 @@ def health():
         db = True
     except sqlite3.Error:
         db = False
-    return {"ok": True, "db": db, "meddling-where-you-shouldnt-be": True}
+
+    uptime_sec = int(time.time() - _START_TIME)
+    return {
+        "ok": True,
+        "db": db,
+        "version": _APP_VERSION,
+        "uptime": f"{uptime_sec // 3600}h {(uptime_sec % 3600) // 60}m {uptime_sec % 60}s",
+        "serverTime": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "meddling-where-you-shouldnt-be": True,
+    }
 
 
 @app.get("/api/state")
