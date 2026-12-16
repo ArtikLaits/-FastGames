@@ -3,29 +3,11 @@
 Схема: **Supabase** хранит комнаты (Postgres), **Render** запускает Python-сервер (поиск через Deezer и iTunes,
 логика игры и сам фронтенд). Свой ПК не нужен.
 
-## 1. Supabase
-1. Создайте проект на supabase.com.
-2. SQL Editor → вставьте `supabase.sql` → Run.
-3. Project Settings → API: скопируйте **Project URL** и ключ **service_role** (секретный, никуда не публиковать).
-
-## 2. Render
-1. Залейте папку `volna` в репозиторий на GitHub.
-2. render.com → New → Web Service → выберите репозиторий.
-   - Build Command: `pip install -r requirements.txt`
-   - Start Command: `uvicorn server:app --host 0.0.0.0 --port $PORT`
-3. Environment Variables:
-   - `SUPABASE_URL` = Project URL
-   - `SUPABASE_SERVICE_KEY` = service_role ключ
-   - `BOT_TOKEN` = токен бота (на первом запуске можно не задавать — тогда работает режим проверки без Telegram)
-   - `APP_LINK` = `https://t.me/<бот>/volna` (после шага 3)
-4. Получите адрес вида `https://volna.onrender.com`.
-
-## 3. Telegram
-@BotFather → `/newbot` → `/newapp`: укажите адрес с Render и короткое имя `volna`.
-Добавьте на Render `BOT_TOKEN` и `APP_LINK`, откройте `https://t.me/<бот>/volna`.
+## Развёртывание
+Сервер работает на VPS с локальной базой SQLite. Пошаговая инструкция: `DEPLOY.md`.
+Переменные окружения: `BOT_TOKEN`, `APP_LINK`, необязательно `DB_PATH` (путь к файлу базы).
 
 ## Заметки
-- Бесплатный Render засыпает после ~15 минут простоя: первое открытие занимает около минуты.
 - Поиск идёт по открытым API Deezer и iTunes, ключи не нужны. Если оба недоступны с IP хостинга, поиск отвечает ошибкой 502.
 - Локальная проверка: задайте переменные Supabase и откройте
   `http://localhost:8000/?room=TEST&u=anna` и `...&u=boris` в двух вкладках.

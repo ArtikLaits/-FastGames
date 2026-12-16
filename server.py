@@ -1,5 +1,4 @@
-import hashlib, hmac, json, math, os, random, re, time
-from datetime import datetime, timedelta, timezone
+import hashlib, hmac, json, math, os, random, re, sqlite3, threading, time
 from urllib.parse import parse_qsl
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
@@ -8,9 +7,20 @@ from pydantic import BaseModel
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
 APP_LINK = os.getenv("APP_LINK", "")    # например https://t.me/my_bot/volna
-SB_URL = os.getenv("SUPABASE_URL", "").rstrip("/") + "/rest/v1/rooms"
-SB_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
-http = httpx.Client(timeout=10, headers={"apikey": SB_KEY, "Content-Type": "application/json"})  # ключ sb_secret_... только в apikey
+DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "rooms.db"))
+os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+_db = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)  # autocommit, одна общая связь
+_db.execute("PRAGMA journal_mode=WAL")
+_db.execute("PRAGMA synchronous=NORMAL")
+_db.execute("CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL)")
+_db.execute("CREATE INDEX IF NOT EXISTS rooms_updated ON rooms (updated)")
+_lock = threading.Lock()
+
+
+def db_get(code):
+    with _lock:
+        row = _db.execute("SELECT data FROM rooms WHERE code=?", (code,)).fetchone()
+    return json.loads(row[0]) if row else None
 app = FastAPI()
 
 QUOTA, ROUNDS = 1000, 5  # очки для победы и число раундов в обычном режиме
@@ -48,15 +58,11 @@ def points(d: float, green: float = GREEN, orange: float = ORANGE) -> int:
 
 def load(code):
     try:
-        resp = http.get(SB_URL, params={"code": "eq." + code, "select": "data"})
-    except httpx.HTTPError:
+        d = db_get(code)
+    except sqlite3.Error:
         raise HTTPException(502, "База недоступна")
-    if resp.is_error:
-        raise HTTPException(502, "База недоступна")
-    rows = resp.json()
-    if not rows:
+    if d is None:
         return None
-    d = rows[0]["data"]
     return {**{"match": mblank, "album": ablank, "read": rblank}.get(d.get("game"), blank)(code), **d}
 
 
@@ -64,24 +70,25 @@ _clean = 0
 
 
 def cleanup():
-    """Раз в час удаляет комнаты старше двух дней, чтобы не копились в бесплатной базе."""
+    """Раз в час удаляет комнаты, которые не трогали больше двух дней."""
     global _clean
     if time.time() - _clean < 3600:
         return
     _clean = time.time()
     try:
-        cut = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        http.delete(SB_URL, params={"created_at": "lt." + cut})
-    except httpx.HTTPError:
+        with _lock:
+            _db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - 2 * 86400,))
+    except sqlite3.Error:
         pass
 
 
 def save(r):
     try:
-        resp = http.post(SB_URL, headers={"Prefer": "resolution=merge-duplicates"}, json={"code": r["code"], "data": r})
-    except httpx.HTTPError:
-        raise HTTPException(502, "База недоступна")
-    if resp.is_error:
+        with _lock:
+            _db.execute("INSERT INTO rooms (code, data, updated) VALUES (?, ?, ?) "
+                        "ON CONFLICT(code) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                        (r["code"], json.dumps(r, ensure_ascii=False), time.time()))
+    except sqlite3.Error:
         raise HTTPException(502, "База недоступна")
 
 
@@ -229,10 +236,12 @@ def join(b: JoinIn, x_init: str = Header("")):
 
 @app.get("/api/health")
 def health():
-    """Для пинга по расписанию: не даёт Render заснуть, а Supabase уйти на паузу."""
+    """Проверка живости сервера и базы."""
     try:
-        db = not http.get(SB_URL, params={"select": "code", "limit": 1}).is_error
-    except httpx.HTTPError:
+        with _lock:
+            _db.execute("SELECT 1 FROM rooms LIMIT 1").fetchone()
+        db = True
+    except sqlite3.Error:
         db = False
     return {"ok": True, "db": db}
 
@@ -1301,13 +1310,11 @@ def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
     if r["phase"] not in ("review", "record") or i not in (0, 1) or i >= len(r["players"]):
         raise HTTPException(404, "Записи нет")
     try:
-        resp = http.get(SB_URL, params={"code": "eq." + f"{r['code']}~{i}", "select": "data"})
-    except httpx.HTTPError:
+        d = db_get(f"{r['code']}~{i}")
+    except sqlite3.Error:
         raise HTTPException(502, "База недоступна")
-    rows = [] if resp.is_error else resp.json()
-    if not rows:
+    if not d:
         raise HTTPException(404, "Записи нет")
-    d = rows[0]["data"]
     return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/webm", headers={"Cache-Control": "no-store"})
 
 
