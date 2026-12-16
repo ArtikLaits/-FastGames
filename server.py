@@ -988,7 +988,7 @@ _YTM = None
 
 def rblank(code):
     return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None, solo=False,
-                ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl=None)
+                ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl=None, inst_err=None)
 
 
 # Минусы храним на диске (не в Supabase — base64 в JSON отваливается по размеру/таймауту).
@@ -1008,11 +1008,12 @@ def _inst_paths(code: str, vid: str):
     return f"{base}.m4a", "audio/mp4"
 
 
-def _set_inst_dl(code: str, vid: str, status: str):
+def _set_inst_dl(code: str, vid: str, status: str, err: str = ""):
     try:
         r = load(code)
         if r and r.get("game") == "read" and (r.get("inst") or {}).get("vid") == vid:
             r["inst_dl"] = status
+            r["inst_err"] = (err or "")[:300] if status == "err" else None
             save(r)
     except Exception as e:
         print(f"INST status save FAIL {code}: {e}", flush=True)
@@ -1059,8 +1060,21 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
         _set_inst_dl(code, vid, "ok")
         print(f"INST DL ok {code} {vid} {size}b {mime}", flush=True)
     except Exception as e:
-        print(f"INST DL FAIL {code} {vid}: {type(e).__name__}: {str(e)[:300]}", flush=True)
-        _set_inst_dl(code, vid, "err")
+        msg = f"{type(e).__name__}: {str(e)[:250]}"
+        print(f"INST DL FAIL {code} {vid}: {msg}", flush=True)
+        # короткая человеческая ошибка
+        low = str(e).lower()
+        if "sign in" in low or "not a bot" in low or "confirm you" in low:
+            human = "YouTube требует cookies (Sign in to confirm you're not a bot). Добавь YTDLP_COOKIES на Render."
+        elif "cookie" in low:
+            human = "Проблема с cookies. Обнови YTDLP_COOKIES (экспорт из браузера)."
+        elif "403" in low or "forbidden" in low:
+            human = "YouTube вернул 403 Forbidden. Нужны свежие cookies."
+        elif "private" in low or "unavailable" in low:
+            human = "Видео недоступно (private/удалено/регион)."
+        else:
+            human = msg
+        _set_inst_dl(code, vid, "err", human)
 
 
 def start_inst_dl(r):
@@ -1246,7 +1260,7 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done", "inst_dl")
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done", "inst_dl", "inst_err")
     v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
     v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
@@ -1322,7 +1336,7 @@ def r_pick(b: RPickIn, x_init: str = Header("")):
     if b.lyrics is not None:
         txt = b.lyrics.strip()[:20000]
         ly = None if not txt else (ly if ly and ly.get("text", "").strip() == txt else dict(text=txt, src="manual"))
-    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready", inst_dl=None)
+    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready", inst_dl=None, inst_err=None)
     save(r)
     start_inst_dl(r)  # начинаем качать минус сразу после выбора — к концу записи обычно уже готов
     return view(r, u["id"])
@@ -1333,7 +1347,7 @@ def r_repick(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] in ("ready", "pick"):
-        r.update(phase="pick", ready={}, inst_dl=None)
+        r.update(phase="pick", ready={}, inst_dl=None, inst_err=None)
         save(r)
     return view(r, u["id"])
 
@@ -1426,7 +1440,15 @@ def r_inst_get(code: str, x_init: str = Header("")):
             print(f"INST on-demand FAIL: {e}", flush=True)
         path, mime = _inst_paths(code, vid)
     if not (os.path.isfile(path) and os.path.getsize(path) > 1000):
-        raise HTTPException(404, "Минус ещё качается или yt-dlp не смог скачать")
+        # перечитаем комнату — воркер мог записать inst_err
+        try:
+            r2 = load(code) or r
+        except Exception:
+            r2 = r
+        err = (r2.get("inst_err") or "").strip()
+        if r2.get("inst_dl") == "pending":
+            raise HTTPException(404, "Минус ещё качается, подождите")
+        raise HTTPException(404, err or "yt-dlp не смог скачать минус (часто нужны YTDLP_COOKIES)")
     with open(path, "rb") as fh:
         body = fh.read()
     return Response(content=body, media_type=mime,
@@ -1462,7 +1484,7 @@ def r_new(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
-        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1, inst_dl=None)
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1, inst_dl=None, inst_err=None)
         save(r)
     return view(r, u["id"])
 

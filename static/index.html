@@ -647,9 +647,9 @@ async function rvLoad(s){ui.rv={st:"load"};ui.rvErr="";R.voices={};R.instBuf=nul
     // параллельно пробуем скачанный минус (если yt-dlp уже успел)
     jobs.push((async()=>{
       try{const r=await fetch(`/api/r/inst?code=${encodeURIComponent(code)}`,{headers:{"X-Init":init}});
-        if(r.ok){R.instBuf=await ctx.decodeAudioData(await r.arrayBuffer());ui.instLocal=true}
-        else{ui.instLocal=false}}
-      catch(e){ui.instLocal=false}})());
+        if(r.ok){R.instBuf=await ctx.decodeAudioData(await r.arrayBuffer());ui.instLocal=true;ui.instFetchErr=""}
+        else{ui.instLocal=false;ui.instFetchErr=(await r.text().catch(()=>""))||("HTTP "+r.status)}}
+      catch(e){ui.instLocal=false;ui.instFetchErr=e.message}})());
     await Promise.all(jobs);
     ui.vol=ui.vol||{inst:100,v:{}};ui.nudge=ui.nudge||{};ui.rv={st:"ok"}}
   catch(e){ui.rv={st:"err",msg:e.message}}drawR()}
@@ -786,7 +786,15 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       ${q.st==="sent"&&!s.done[fr.id]&&!s.solo?`<button class="sec" id="rskip" style="margin-top:8px">Не ждать друга</button>`:""}
       <button class="sec" id="rcancel" style="margin-top:8px">Отмена</button>`}
   else{const rv=ui.rv||{st:"load"},nn=Object.keys(s.recs).length,D=Math.max(1,Math.round(rvDur())),ps=ui.rvpos||0,mo=s.mode==="orig";
-    const idl=s.inst_dl||"",instNote=R.instBuf?`<p style="font-size:13px;color:var(--teal)">✓ Минус скачан файлом (без YouTube)</p>`:idl==="pending"?`<p style="font-size:13px;color:var(--dim)">Минус ещё качается… при готовности обновите итог</p>`:idl==="err"?`<p style="font-size:13px;color:var(--dim)">Не удалось скачать минус — играем через YouTube</p>`:`<p style="font-size:13px;color:var(--dim)">Минус через YouTube (файл недоступен)</p>`;
+    const idl=s.inst_dl||"",ierr=s.inst_err||ui.instFetchErr||"";
+    const instNote=R.instBuf
+      ?`<p style="font-size:13px;color:var(--teal)">✓ Минус скачан файлом (без YouTube)</p>`
+      :idl==="pending"
+      ?`<p style="font-size:13px;color:var(--dim)">Минус ещё качается… подожди или обнови итог</p>`
+      :(idl==="err"||ui.instFetchErr)
+      ?`<p class="err">Не удалось скачать минус:<br>${esc(ierr||"неизвестная ошибка")}</p>
+        <p style="font-size:13px;color:var(--dim)">Играем через YouTube. Нужны cookies — переменная YTDLP_COOKIES на Render.</p>`
+      :`<p style="font-size:13px;color:var(--dim)">Минус через YouTube (файл ещё не готов)</p>`;
     h=hd("Итог")+`<h1>Слушаем</h1>${tc}${slot}`
       +(rv.st==="load"?`<p>Загружаем записи…</p>`:rv.st==="err"?`<p class="err">${esc(rv.msg)}</p>`:`${ui.rvErr?`<p class="err">${esc(ui.rvErr)}</p>`:""}${instNote}${nn?`
       <div class="seekw"><input type="range" class="seek" id="rvseek" min="0" max="${D}" step="0.1" value="${ps}"><div class="seekt"><span id="rvtime">${clk(ps)} / ${clk(D)}</span></div></div>
@@ -796,8 +804,10 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       ${mo?`<span>Сдвиг минуса <b id="rvmol" style="color:var(--teal)">${(ui.moff||0).toFixed(2)} с</b></span><input type="range" id="rvmo" min="-15" max="15" step="0.05" value="${ui.moff||0}">`:""}
       ${s.players.map(p=>s.recs[p.id]?`<span>${esc(p.id===s.me?"Вы":p.name)}</span><input type="range" data-vv="${p.id}" min="0" max="100" value="${ui.vol.v[p.id]??100}"><span style="color:var(--dim)">сдвиг, мс</span><input type="range" data-nv="${p.id}" min="-500" max="500" step="10" value="${ui.nudge[p.id]||0}">`:"").join("")}</div>
       <p style="font-size:13px;color:var(--dim)">${mo?"Пели под оригинал, а играет минус. Если он начинается не в тот же момент, подвиньте «Сдвиг минуса»: голоса поедут вместе с ним. ":""}Если голос идёт не в такт, подвиньте «сдвиг». Дорожку можно перематывать.</p>
-      <div class="lbl">Скачать</div><button class="sec" id="rvdl">${R.instBuf?"⬇ Собрать минус + голоса (WAV)":"⬇ Собрать голоса в файл (WAV)"}</button><div id="dlbox">${dlHtml()}</div>
-      <small style="color:var(--dim)">${R.instBuf?"В файл попадают минус и ваши голоса с текущими громкостью и сдвигами.":"Минус ещё качается или недоступен — в файл только голоса. Когда минус готов, обновите страницу или перезайдите в итог."}</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
+      <div class="lbl">Скачать</div>
+      ${R.instBuf?`<button class="sec" id="instdlbtn" style="margin-bottom:8px">⬇ Скачать минус (файл)</button>`:""}
+      <button class="sec" id="rvdl">${R.instBuf?"⬇ Собрать минус + голоса (WAV)":"⬇ Собрать голоса в файл (WAV)"}</button><div id="dlbox">${dlHtml()}</div>
+      <small style="color:var(--dim)">${R.instBuf?"Минус можно скачать отдельно или вместе с голосами в WAV.":"Минус не скачался — в WAV только голоса. Ошибка выше."}</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
       +`<button class="sec" id="rback" style="margin-top:12px">Ещё раз, тот же трек</button>${host?`<button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`:""}<button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   $.innerHTML=h+foot();bindSnd();
   if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}
@@ -822,6 +832,15 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
   on("rstop",()=>{const x=R.sess;if(x&&x.rc)rFinish(x,s)});
   on("rvplay",()=>{rac();R.play?rvPause():rvPlayFrom(ui.rvpos||0)});
   on("rvdl",rvDownload);const rsh=el("rvsh");if(rsh)rsh.onclick=rvShare;
+  const idb=el("instdlbtn");if(idb)idb.onclick=async()=>{idb.disabled=true;idb.textContent="Скачиваем…";
+    try{const r=await fetch(`/api/r/inst?code=${encodeURIComponent(code)}`,{headers:{"X-Init":init}});
+      if(!r.ok)throw new Error((await r.text().catch(()=>""))||("HTTP "+r.status));
+      const blob=await r.blob(),url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download=((S.track&&S.track.title)||"minus").replace(/[\\/:*?"<>|]+/g,"").slice(0,50)+" (минус).m4a";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000)}
+    catch(e){note("Минус: "+e.message);setTimeout(unnote,4000)}
+    idb.disabled=false;idb.textContent="⬇ Скачать минус (файл)"};
+
   on("lyem",()=>{ui.lyoff=(ui.lyoff||0)-.5;lyoRef()});on("lylt",()=>{ui.lyoff=(ui.lyoff||0)+.5;lyoRef()});
   const sk=el("rvseek");if(sk){sk.oninput=()=>{ui.drag=true;const t=+sk.value,tm=el("rvtime");if(tm)tm.textContent=clk(t)+" / "+clk(rvDur());lyrUpdate(t-(ui.moff||0)-(ui.lyoff||0))};
     sk.onchange=()=>{ui.drag=false;const t=+sk.value;ui.rvpos=t;if(R.play){rac();rvPlayFrom(t)}}}
