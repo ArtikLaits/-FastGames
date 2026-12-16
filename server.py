@@ -1,10 +1,9 @@
-import hashlib, hmac, json, math, os, random, re, time, threading, glob
+import hashlib, hmac, json, math, os, random, re, time, threading, tempfile, base64
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
@@ -982,44 +981,6 @@ def a_new(b: Code, x_init: str = Header("")):
 R_COUNT = 6  # секунд от нажатия «Готов» у обоих до старта (на экране идёт обратный отсчёт)
 R_MAXLEN = 300  # запись идёт до конца трека, но не дольше 5 минут
 R_MAX_BYTES = 5_000_000  # запись (~96 кбит/с) за 300 с весит около 3,6 МБ
-# Минус готовится на сервере в фоне с момента старта записи.
-R_INST_DIR = os.path.join("/tmp", "fastgames_instrumentals")
-os.makedirs(R_INST_DIR, exist_ok=True)
-R_INST_JOBS = {}  # ключ (код комнаты, gid): {status, path, error}
-R_INST_LOCK = threading.Lock()
-
-
-def r_inst_key(code, gid):
-    return f"{code}_{gid}"
-
-
-def r_inst_download(code, gid, vid):
-    key = r_inst_key(code, gid)
-    with R_INST_LOCK:
-        job = R_INST_JOBS.setdefault(key, {"status": "queued", "path": None, "error": ""})
-        if job.get("status") in ("downloading", "ready"):
-            return
-        job.update(status="downloading", error="")
-    def work():
-        try:
-            import yt_dlp
-            prefix = os.path.join(R_INST_DIR, key)
-            opts = {"format": "bestaudio/best", "outtmpl": prefix + ".%(ext)s", "noplaylist": True,
-                    "quiet": True, "no_warnings": True, "retries": 2, "fragment_retries": 2}
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download(["https://www.youtube.com/watch?v=" + vid])
-            files = [x for x in glob.glob(prefix + ".*") if os.path.isfile(x) and not x.endswith((".part", ".ytdl"))]
-            if not files:
-                raise RuntimeError("YouTube не вернул аудиофайл")
-            path = max(files, key=os.path.getsize)
-            with R_INST_LOCK:
-                R_INST_JOBS[key].update(status="ready", path=path, error="")
-        except Exception as e:
-            with R_INST_LOCK:
-                R_INST_JOBS[key].update(status="error", path=None, error=(str(e) or type(e).__name__)[:300])
-            print(f"INSTRUMENTAL DOWNLOAD FAIL {code}/{gid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
-    threading.Thread(target=work, daemon=True).start()
-
 INST_W = ("instrumental", "инструментал", "karaoke", "караоке", "минус", "backing track", "без вокала", "no vocal", "playback", "minus")
 BAD_W = ("cover", "кавер", "remix", "ремикс", "reaction", "реакци", "tutorial", "lesson", "урок", "live", "концерт", "nightcore", "slowed", "sped up", "speed up", "8d", "mashup", "piano", "guitar", "gitar")
 _YTM = None
@@ -1027,7 +988,74 @@ _YTM = None
 
 def rblank(code):
     return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None, solo=False,
-                ready={}, t0=0, recs={}, done={}, over=False, round=0)
+                ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl=None)
+
+
+def _dl_inst_worker(code: str, vid: str, gid: int):
+    """Фоновая загрузка минуса через yt-dlp → сохраняем в Supabase как CODE~inst."""
+    import base64 as b64
+    try:
+        from yt_dlp import YoutubeDL
+        with tempfile.TemporaryDirectory() as td:
+            outtmpl = os.path.join(td, "audio.%(ext)s")
+            opts = {
+                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+                "outtmpl": outtmpl,
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+                "socket_timeout": 30,
+                "retries": 3,
+            }
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=True)
+            # найти скачанный файл
+            path = None
+            for f in os.listdir(td):
+                if f.startswith("audio."):
+                    path = os.path.join(td, f)
+                    break
+            if not path or not os.path.isfile(path):
+                raise RuntimeError("yt-dlp не создал файл")
+            with open(path, "rb") as fh:
+                body = fh.read()
+            if len(body) < 1000 or len(body) > 25_000_000:
+                raise RuntimeError(f"неожиданный размер {len(body)}")
+            ext = os.path.splitext(path)[1].lstrip(".").lower() or "m4a"
+            mime = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/webm",
+                    "mp3": "audio/mpeg", "ogg": "audio/ogg"}.get(ext, "audio/mp4")
+            save({"code": f"{code}~inst", "b": b64.b64encode(body).decode(), "mime": mime,
+                  "vid": vid, "gid": gid, "size": len(body)})
+        # обновить статус в комнате
+        try:
+            r = load(code)
+            if r and r.get("game") == "read" and r.get("inst", {}).get("vid") == vid:
+                r["inst_dl"] = "ok"
+                save(r)
+        except Exception:
+            pass
+        print(f"INST DL ok {code} {vid} {len(body)}b", flush=True)
+    except Exception as e:
+        print(f"INST DL FAIL {code} {vid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        try:
+            r = load(code)
+            if r and r.get("game") == "read" and r.get("inst", {}).get("vid") == vid:
+                r["inst_dl"] = "err"
+                save(r)
+        except Exception:
+            pass
+
+
+def start_inst_dl(r):
+    """Запускает фоновую загрузку минуса, если ещё не запущена для этого vid/gid."""
+    inst = r.get("inst") or {}
+    vid = inst.get("vid") or ""
+    if not vid or r.get("inst_dl") in ("ok", "pending"):
+        return
+    r["inst_dl"] = "pending"
+    save(r)
+    t = threading.Thread(target=_dl_inst_worker, args=(r["code"], vid, r.get("gid", 0)), daemon=True)
+    t.start()
 
 
 def yt_id(s):
@@ -1192,7 +1220,7 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done")
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done", "inst_dl")
     v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
     v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
@@ -1268,8 +1296,9 @@ def r_pick(b: RPickIn, x_init: str = Header("")):
     if b.lyrics is not None:
         txt = b.lyrics.strip()[:20000]
         ly = None if not txt else (ly if ly and ly.get("text", "").strip() == txt else dict(text=txt, src="manual"))
-    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready")
+    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready", inst_dl=None)
     save(r)
+    start_inst_dl(r)  # начинаем качать минус сразу после выбора — к концу записи обычно уже готов
     return view(r, u["id"])
 
 
@@ -1278,7 +1307,7 @@ def r_repick(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] in ("ready", "pick"):
-        r.update(phase="pick", ready={})
+        r.update(phase="pick", ready={}, inst_dl=None)
         save(r)
     return view(r, u["id"])
 
@@ -1306,35 +1335,9 @@ def r_ready(b: RReadyIn, x_init: str = Header("")):
     r["ready"][u["id"]] = bool(b.ready)
     if (len(r["players"]) == 2 or (r.get("solo") and len(r["players"]) == 1)) and all(r["ready"].get(p["id"]) for p in r["players"]):
         r.update(phase="record", t0=time.time() + R_COUNT, recs={}, done={})
-        # Запускаем подготовку именно выбранного инструментала, не оригинала.
-        if r.get("inst", {}).get("vid"):
-            r_inst_download(r["code"], r["gid"], r["inst"]["vid"])
+        start_inst_dl(r)  # параллельно качаем минус файлом, пока поём
     save(r)
     return view(r, u["id"])
-
-
-@app.get("/api/r/instrumental/status")
-def r_inst_status(code: str, x_init: str = Header("")):
-    u = auth(x_init)
-    r = r_room(code, u["id"])
-    key = r_inst_key(r["code"], r.get("gid", 0))
-    with R_INST_LOCK:
-        j = dict(R_INST_JOBS.get(key) or {"status": "missing", "error": "Фоновая загрузка не запускалась"})
-    return {"status": j["status"], "error": j.get("error", "")}
-
-
-@app.get("/api/r/instrumental")
-def r_inst_file(code: str, x_init: str = Header("")):
-    u = auth(x_init)
-    r = r_room(code, u["id"])
-    key = r_inst_key(r["code"], r.get("gid", 0))
-    with R_INST_LOCK:
-        j = dict(R_INST_JOBS.get(key) or {})
-    if j.get("status") != "ready" or not j.get("path") or not os.path.isfile(j["path"]):
-        raise HTTPException(404, "Инструментал ещё не готов")
-    ext = os.path.splitext(j["path"])[1].lower()
-    media = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".webm": "audio/webm", ".opus": "audio/ogg", ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(ext, "application/octet-stream")
-    return FileResponse(j["path"], media_type=media, filename="instrumental" + ext, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/r/rec")
@@ -1361,7 +1364,6 @@ async def r_rec(request: Request, code: str, lag: float = 0, mime: str = "audio/
 
 @app.get("/api/r/rec")
 def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
-    import base64
     u = auth(x_init)
     r = r_room(code, u["id"])
     if r["phase"] not in ("review", "record") or i not in (0, 1) or i >= len(r["players"]):
@@ -1375,6 +1377,28 @@ def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
         raise HTTPException(404, "Записи нет")
     d = rows[0]["data"]
     return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/webm", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/r/inst")
+def r_inst_get(code: str, x_init: str = Header("")):
+    """Скачанный минус (аудиофайл). Появляется после фоновой загрузки yt-dlp."""
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    if r["phase"] not in ("review", "record", "ready"):
+        raise HTTPException(404, "Минуса нет")
+    try:
+        resp = http.get(SB_URL, params={"code": "eq." + f"{r['code']}~inst", "select": "data"})
+    except httpx.HTTPError:
+        raise HTTPException(502, "База недоступна")
+    rows = [] if resp.is_error else resp.json()
+    if not rows:
+        raise HTTPException(404, "Минус ещё качается или недоступен")
+    d = rows[0]["data"]
+    # проверяем, что это именно текущий vid
+    if d.get("vid") and r.get("inst") and d["vid"] != r["inst"].get("vid"):
+        raise HTTPException(404, "Минус устарел, качается новый")
+    return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/mp4",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": "inline"})
 
 
 @app.post("/api/r/skip")
@@ -1395,6 +1419,7 @@ def r_back(b: Code, x_init: str = Header("")):
     r = r_room(b.code, u["id"])
     if r["phase"] in ("record", "review"):
         r.update(phase="ready", ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        # inst_dl оставляем: минус уже скачан, можно переиспользовать
         save(r)
     return view(r, u["id"])
 
@@ -1404,7 +1429,7 @@ def r_new(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
-        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1, inst_dl=None)
         save(r)
     return view(r, u["id"])
 

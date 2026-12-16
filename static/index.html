@@ -639,46 +639,65 @@ async function rFinish(sess,s){if(sess.fin)return;sess.fin=true;clearInterval(se
   if(R.sess===sess)R.sess=null}
 function rAbort(){const s=R.sess;if(!s)return;s.stop=true;clearInterval(s.iv);clearInterval(s.sv);R.onState=R.onState.filter(f=>f!==s.onS);try{s.rc?.mr.state!=="inactive"&&s.rc?.mr.stop()}catch(e){}try{R.yt?.pauseVideo()}catch(e){}R.sess=null}
 // итог
-async function rvLoad(s){ui.rv={st:"load"};ui.rvErr="";R.voices={};drawR();
-  try{const ctx=rac();await Promise.all(s.players.map(async(p,i)=>{if(!s.recs[p.id])return;
+async function rvLoad(s){ui.rv={st:"load"};ui.rvErr="";R.voices={};R.instBuf=null;drawR();
+  try{const ctx=rac();
+    const jobs=s.players.map(async(p,i)=>{if(!s.recs[p.id])return;
       try{const r=await fetch(`/api/r/rec?code=${encodeURIComponent(code)}&i=${i}`,{headers:{"X-Init":init}});if(!r.ok)throw new Error("нет записи");R.voices[p.id]=await ctx.decodeAudioData(await r.arrayBuffer())}
-      catch(e){R.voices[p.id]=null;ui.rvErr+=`Не удалось воспроизвести запись: ${p.name} (формат ${s.recs[p.id].mime}). `}}));
-    // Инструментал загружается на сервере параллельно с записью; здесь ждём только если он ещё не готов.
-    let ready=false,last="";
-    for(let n=0;n<90;n++){
-      const st=await fetch(`/api/r/instrumental/status?code=${encodeURIComponent(code)}`,{headers:{"X-Init":init}});
-      if(st.ok){const j=await st.json();last=j.error||"";if(j.status==="ready"){ready=true;break}if(j.status==="error")break}
-      await sleep(1000);
-    }
-    if(!ready)throw new Error(last||"Инструментал не удалось подготовить. Проверьте доступность выбранного минуса.");
-    const ir=await fetch(`/api/r/instrumental?code=${encodeURIComponent(code)}`,{headers:{"X-Init":init}});if(!ir.ok)throw new Error("Не удалось получить готовый инструментал");
-    if(R.instUrl)URL.revokeObjectURL(R.instUrl);R.instUrl=URL.createObjectURL(await ir.blob());R.instAudio=new Audio(R.instUrl);R.instAudio.preload="auto";
-    await new Promise((res,rej)=>{if(R.instAudio.readyState>=1)return res();R.instAudio.addEventListener("loadedmetadata",res,{once:true});R.instAudio.addEventListener("error",()=>rej(new Error("Файл инструментала не поддерживается браузером")),{once:true})});
+      catch(e){R.voices[p.id]=null;ui.rvErr+=`Не удалось воспроизвести запись: ${p.name} (формат ${s.recs[p.id].mime}). `}});
+    // параллельно пробуем скачанный минус (если yt-dlp уже успел)
+    jobs.push((async()=>{
+      try{const r=await fetch(`/api/r/inst?code=${encodeURIComponent(code)}`,{headers:{"X-Init":init}});
+        if(r.ok){R.instBuf=await ctx.decodeAudioData(await r.arrayBuffer());ui.instLocal=true}
+        else{ui.instLocal=false}}
+      catch(e){ui.instLocal=false}})());
+    await Promise.all(jobs);
     ui.vol=ui.vol||{inst:100,v:{}};ui.nudge=ui.nudge||{};ui.rv={st:"ok"}}
   catch(e){ui.rv={st:"err",msg:e.message}}drawR()}
 function rvStop(){const p=R.play;if(p){p.src.forEach(x=>{try{x.stop()}catch(e){}});R.onState=R.onState.filter(f=>f!==p.onS)}R.play=null;clearInterval(R.rvt);
-  try{R.ac&&R.ac.state==="suspended"&&R.ac.resume()}catch(e){}try{R.instAudio?.pause()}catch(e){}try{R.yt?.pauseVideo()}catch(e){}updPlay()}
+  try{R.ac&&R.ac.state==="suspended"&&R.ac.resume()}catch(e){}try{R.yt?.pauseVideo()}catch(e){}updPlay()}
 const updPlay=()=>{const b=el("rvplay");if(b)b.textContent=R.play?"❚❚ Пауза":"▶ Слушать итог"};
-const rvCur=()=>{try{return R.instAudio?.currentTime||0}catch(e){return ui.rvpos||0}};
-function rvDur(){return R.instAudio?.duration||S?.inst?.dur||180}
+const rvCur=()=>{if(R.play&&R.play.t0!=null)return Math.max(0,(performance.now()-R.play.t0)/1000+R.play.startT);
+  try{return R.yt.getCurrentTime()||0}catch(e){return ui.rvpos||0}};
+function rvDur(){if(R.instBuf)return R.instBuf.duration;
+  let d=0;try{d=R.yt&&R.cur===S.inst.vid?R.yt.getDuration():0}catch(e){}return d||S.inst.dur||180}
 function rvUI(vt){const D=rvDur(),sl=el("rvseek"),tm=el("rvtime");if(sl&&!ui.drag){sl.max=D;sl.value=vt}if(tm)tm.textContent=clk(vt)+" / "+clk(D);
   lyrUpdate(vt-(ui.moff||0)-(ui.lyoff||0))}  // шкала текста = шкала оригинала: минус может быть сдвинут относительно него
 function rvPause(){ui.rvpos=rvCur();rvStop()}
 function rvEnded(){ui.rvpos=0;rvStop();rvUI(0)}
-// играть с момента t (сек по шкале минуса): минус стартует из YouTube, голоса подстраиваются под его реальное время
-async function rvPlayFrom(t){const s=S,ctx=rac(),a=R.instAudio;
-  if(!a||!R.instUrl){note("Инструментал ещё не готов");setTimeout(unnote,3000);return}
+// играть с момента t (сек по шкале минуса). Если минус скачан файлом — играем через WebAudio (без YouTube).
+async function rvPlayFrom(t){const s=S,ctx=rac();
   const old=R.play;if(old){old.src.forEach(x=>{try{x.stop()}catch(e){}});R.onState=R.onState.filter(f=>f!==old.onS)}
-  const me=R.play={src:[],gains:{},onS:null};ui.rvpos=t;updPlay();
-  try{a.pause();a.currentTime=Math.max(0,t);a.volume=Math.max(0,Math.min(1,(ui.vol.inst??100)/100));await a.play()}
-  catch(e){if(R.play===me)R.play=null;updPlay();note("Не удалось запустить аудиофайл инструментала: "+e.message);setTimeout(unnote,3500);return}
-  const vp=a.currentTime,off=ui.moff||0;
+  const me=R.play={src:[],gains:{},onS:null,t0:null,startT:t};ui.rvpos=t;updPlay();
+  const off=ui.moff||0;
+  if(R.instBuf){  // локальный минус
+    try{R.yt?.pauseVideo()}catch(e){}
+    const g=ctx.createGain();g.gain.value=(ui.vol.inst??100)/100;g.connect(ctx.destination);me.gains.inst=g;
+    const src=ctx.createBufferSource();src.buffer=R.instBuf;src.connect(g);
+    if(t<R.instBuf.duration)src.start(0,t);else{rvEnded();return}
+    me.src.push(src);src.onended=()=>{if(R.play===me)rvEnded()};
+    me.t0=performance.now();me.startT=t;
+    s.players.forEach(p=>{const buf=R.voices?.[p.id],m=s.recs[p.id];if(!buf||!m)return;
+      const gg=ctx.createGain();gg.gain.value=(ui.vol.v[p.id]??100)/100;gg.connect(ctx.destination);me.gains[p.id]=gg;
+      const pos=t+m.lag+(ui.nudge[p.id]||0)/1000-off,ss=ctx.createBufferSource();ss.buffer=buf;ss.connect(gg);
+      if(pos>=0){if(pos<buf.duration)ss.start(0,pos);else return}else ss.start(ctx.currentTime-pos);me.src.push(ss)});
+    clearInterval(R.rvt);R.rvt=setInterval(()=>{if(R.play!==me)return;const vt=rvCur();ui.rvpos=vt;if(vt>=rvDur()-0.05){rvEnded();return}rvUI(vt)},100);
+    return}
+  // fallback: YouTube (минус ещё качается или yt-dlp не смог)
+  let y;try{y=await yp()}catch(e){note(e.message);setTimeout(unnote,3000);R.play=null;updPlay();return}
+  y.unMute();y.setVolume(ui.vol.inst);R.onErr=null;const pr=ytOnce(1,9000);
+  try{if(R.cur===s.inst.vid&&R.state!==-1){y.pauseVideo();y.seekTo(t,true);y.playVideo()}else{R.cur=s.inst.vid;R.state=-1;y.loadVideoById({videoId:s.inst.vid,startSeconds:t});placeYT()}
+    await pr}
+  catch(e){if(R.play===me)R.play=null;clearInterval(R.rvt);note("Минус не запустился");setTimeout(unnote,3000);updPlay();return}
+  if(R.play!==me)return;
+  const v0=y.getCurrentTime()||0,T=performance.now();let vp=v0;
+  while(performance.now()-T<600){await sleep(15);const v=y.getCurrentTime()||0;if(v!==v0){vp=v;break}}
+  if(R.play!==me)return;
   s.players.forEach(p=>{const buf=R.voices?.[p.id],m=s.recs[p.id];if(!buf||!m)return;const g=ctx.createGain();g.gain.value=(ui.vol.v[p.id]??100)/100;g.connect(ctx.destination);me.gains[p.id]=g;
     const pos=vp+m.lag+(ui.nudge[p.id]||0)/1000-off,src=ctx.createBufferSource();src.buffer=buf;src.connect(g);
     if(pos>=0){if(pos<buf.duration)src.start(0,pos);else return}else src.start(ctx.currentTime-pos);me.src.push(src)});
-  a.onended=()=>{if(R.play===me)rvEnded()};
-  clearInterval(R.rvt);R.rvt=setInterval(()=>{if(R.play!==me)return;const vt=rvCur();ui.rvpos=vt;rvUI(vt)},100)}
-// скачать: голоса (с громкостью и сдвигами) на шкале минуса. Сам минус из YouTube сохранить нельзя
+  R.onState.push(me.onS=d=>{if(R.play!==me)return;if(d===0)rvEnded();else if(d===3)ctx.suspend();else if(d===1&&ctx.state==="suspended")ctx.resume()});
+  clearInterval(R.rvt);R.rvt=setInterval(()=>{if(R.play!==me)return;const vt=rvCur();ui.rvpos=vt;rvUI(vt)},150)}
+// скачать: минус (если есть) + голоса (с громкостью и сдвигами) в один WAV
 function wavBlob(f,sr,k){const n=f.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
   let o=44;for(let i=0;i<n;i++,o+=2){const x=Math.max(-1,Math.min(1,f[i]*k));v.setInt16(o,x<0?x*32768:x*32767,true)}return new Blob([b],{type:"audio/wav"})}
@@ -689,6 +708,7 @@ function dlHtml(){const d=ui.dl;if(!d)return"";if(d.err)return`<p class="err">${
 async function rvDownload(){const s=S,b=el("rvdl");if(b){b.disabled=true;b.textContent="Собираем файл…"}dlStale();
   try{const off=ui.moff||0,sr=44100,vs=[];let D=0;
     s.players.forEach(p=>{const buf=R.voices?.[p.id],m=s.recs[p.id];if(!buf||!m)return;const st=-(m.lag+(ui.nudge[p.id]||0)/1000)+off;D=Math.max(D,st+buf.duration);vs.push({buf,st,g:(ui.vol.v[p.id]??100)/100})});
+    if(R.instBuf){D=Math.max(D,R.instBuf.duration);vs.push({buf:R.instBuf,st:0,g:(ui.vol.inst??100)/100})}
     if(!vs.length)throw new Error("Нет записей");
     D=Math.min(600,Math.max(1,Math.ceil(D)));const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new OC(1,Math.ceil(D*sr),sr);
     vs.forEach(v=>{const g=oc.createGain();g.gain.value=v.g;g.connect(oc.destination);const src=oc.createBufferSource();src.buffer=v.buf;src.connect(g);if(v.st>=0)src.start(v.st);else src.start(0,-v.st)});
@@ -696,7 +716,7 @@ async function rvDownload(){const s=S,b=el("rvdl");if(b){b.disabled=true;b.textC
     const blob=wavBlob(f,sr,pk>0?Math.min(4,.89/pk):1),name=(s.track.title||"track").replace(/[\\\/:*?"<>|]+/g,"").trim().slice(0,60)+" (караоке).wav";
     ui.dl={url:URL.createObjectURL(blob),blob,name,size:blob.size}}
   catch(e){ui.dl={err:"Не получилось собрать файл: "+e.message}}
-  const bx=el("dlbox");if(bx){bx.innerHTML=dlHtml();const sh=el("rvsh");if(sh)sh.onclick=rvShare}const bb=el("rvdl");if(bb){bb.disabled=false;bb.textContent="⬇ Собрать голоса заново"}}
+  const bx=el("dlbox");if(bx){bx.innerHTML=dlHtml();const sh=el("rvsh");if(sh)sh.onclick=rvShare}const bb=el("rvdl");if(bb){bb.disabled=false;bb.textContent=R.instBuf?"⬇ Собрать минус+голоса заново":"⬇ Собрать голоса заново"}}
 function rvShare(){const d=ui.dl;if(!d||!d.blob)return;const f=new File([d.blob],d.name,{type:"audio/wav"});
   if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f],title:d.name}).catch(()=>{});else{note("Этот браузер не умеет делиться файлами, откройте игру в браузере");setTimeout(unnote,3500)}}
 function rReset(){rAbort();rvStop();micOff();try{R.yt?.pauseVideo()}catch(e){}if(R.box)R.box.style.cssText="position:fixed;left:-9999px;top:0;width:320px;height:180px;pointer-events:none"}
@@ -704,7 +724,8 @@ function reconR(s){const key=s.phase==="record"?s.gid+"/"+s.t0:"";
   if(s.phase==="record"&&R.sess?.key!==key&&ui.rdone!==key)rStart(s,key);
   else if(s.phase!=="record"&&R.sess)rAbort();
   if(s.phase!=="review"&&R.play)rvStop();
-  if(s.phase==="review"&&ui.rvKey!==s.gid){ui.rvKey=s.gid;ui.rvpos=0;ui.moff=0;ui.dl=null;ui.rv={st:"load"};setTimeout(()=>rvLoad(S&&S.gid===s.gid?S:s),0)}}
+  if(s.phase==="review"&&ui.rvKey!==s.gid){ui.rvKey=s.gid;ui.rvpos=0;ui.moff=0;ui.dl=null;ui.rv={st:"load"};setTimeout(()=>rvLoad(S&&S.gid===s.gid?S:s),0)}
+  else if(s.phase==="review"&&s.inst_dl==="ok"&&!R.instBuf&&ui.rv?.st==="ok"){ui.rv={st:"load"};setTimeout(()=>rvLoad(S&&S.gid===s.gid?S:s),0)}}
 const FAQR=()=>`<div class="sh"><div class="shh"><b>Как играть</b><button id="shx">✕</button></div>
   <h3>Суть</h3><p>Выбираем трек, вы вдвоём поёте или читаете текст под музыку, голоса записываются, и в конце вы слушаете итог: ваши голоса поверх минуса.</p>
   <h3>Соло</h3><p>Если друга нет рядом, в лобби (или перед «Я готов») нажмите «Играть одному»: вы поёте и слушаете итог сами. Если друг зайдёт по ссылке до начала записи, игра станет парной.</p>
@@ -712,7 +733,7 @@ const FAQR=()=>`<div class="sh"><div class="shh"><b>Как играть</b><butt
   <h3>Текст</h3><p>Если у песни есть текст с таймкодами, строки подсвечиваются в такт. Идёт не вовремя: подвиньте «Текст раньше / позже». Без таймкодов текст просто лежит на экране.</p>
   <h3>Разметка текста (караоке на двоих)</h3><p>В поле текста можно размечать секции строкой вида <b>[Verse 1 | 2 line]</b>. После «|» указывается, кто поёт: <b>full</b> (вместе), <b>solo 1</b> или <b>solo 2</b> (поёт один), <b>1 line / 2 line / 4 line</b> (по одной, две, четыре строки по очереди; <b>swap</b> начинает второй). Строки красятся в цвет поющего: у первого игрока бирюзовый, у второго розовый, вместе жёлтый. Кнопки Verse, Chorus, Bridge, Intro, Outro вставляют секцию с выбранным режимом над строкой, где стоит курсор.</p>
   <h3>Наушники обязательны</h3><p>Иначе музыка из динамиков попадёт в микрофон.</p>
-  <h3>Итог</h3><p>В итоге играет минус и ваши записи поверх него. Дорожку можно перематывать. Если вы пели под оригинал, а минус начинается не в тот же момент, подвиньте «Сдвиг минуса». Если голос идёт не в такт (например, из-за блютуз-наушников), подвиньте «сдвиг» у голоса. Голоса можно скачать файлом: минус из YouTube сохранить нельзя, поэтому в файл попадают только голоса, а наложить их на свою копию трека можно в любом редакторе.</p>
+  <h3>Итог</h3><p>В итоге играет минус и ваши записи поверх него. Дорожку можно перематывать. Если вы пели под оригинал, а минус начинается не в тот же момент, подвиньте «Сдвиг минуса». Если голос идёт не в такт (например, из-за блютуз-наушников), подвиньте «сдвиг» у голоса. Минус качается в фоне через yt-dlp, пока вы поёте. В итоге он играет из файла (не из YouTube), и его можно скачать вместе с голосами одним WAV.</p>
   <h3>Если что-то не работает</h3><p>В лобби есть проверка микрофона. Если видео нельзя встроить, выберите другое. Часть версий в YouTube бывает недоступна.</p></div>`;
 function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0].id===s.me,mi=s.players.findIndex(p=>p.id===s.me),fr=s.players[1-mi]||{id:"",name:""},tr=s.track;
   const slot=`<div class="ytslot" id="ytslot">${ui.yterr?esc(ui.yterr):"Здесь появится плеер YouTube"}</div>`;
@@ -765,8 +786,9 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       ${q.st==="sent"&&!s.done[fr.id]&&!s.solo?`<button class="sec" id="rskip" style="margin-top:8px">Не ждать друга</button>`:""}
       <button class="sec" id="rcancel" style="margin-top:8px">Отмена</button>`}
   else{const rv=ui.rv||{st:"load"},nn=Object.keys(s.recs).length,D=Math.max(1,Math.round(rvDur())),ps=ui.rvpos||0,mo=s.mode==="orig";
+    const idl=s.inst_dl||"",instNote=R.instBuf?`<p style="font-size:13px;color:var(--teal)">✓ Минус скачан файлом (без YouTube)</p>`:idl==="pending"?`<p style="font-size:13px;color:var(--dim)">Минус ещё качается… при готовности обновите итог</p>`:idl==="err"?`<p style="font-size:13px;color:var(--dim)">Не удалось скачать минус — играем через YouTube</p>`:`<p style="font-size:13px;color:var(--dim)">Минус через YouTube (файл недоступен)</p>`;
     h=hd("Итог")+`<h1>Слушаем</h1>${tc}${slot}`
-      +(rv.st==="load"?`<p>Загружаем записи…</p>`:rv.st==="err"?`<p class="err">${esc(rv.msg)}</p>`:`${ui.rvErr?`<p class="err">${esc(ui.rvErr)}</p>`:""}${nn?`
+      +(rv.st==="load"?`<p>Загружаем записи…</p>`:rv.st==="err"?`<p class="err">${esc(rv.msg)}</p>`:`${ui.rvErr?`<p class="err">${esc(ui.rvErr)}</p>`:""}${instNote}${nn?`
       <div class="seekw"><input type="range" class="seek" id="rvseek" min="0" max="${D}" step="0.1" value="${ps}"><div class="seekt"><span id="rvtime">${clk(ps)} / ${clk(D)}</span></div></div>
       <button class="main" id="rvplay">${R.play?"❚❚ Пауза":"▶ Слушать итог"}</button>
       ${lyrBox()}${lyrCtl()}
@@ -774,8 +796,8 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       ${mo?`<span>Сдвиг минуса <b id="rvmol" style="color:var(--teal)">${(ui.moff||0).toFixed(2)} с</b></span><input type="range" id="rvmo" min="-15" max="15" step="0.05" value="${ui.moff||0}">`:""}
       ${s.players.map(p=>s.recs[p.id]?`<span>${esc(p.id===s.me?"Вы":p.name)}</span><input type="range" data-vv="${p.id}" min="0" max="100" value="${ui.vol.v[p.id]??100}"><span style="color:var(--dim)">сдвиг, мс</span><input type="range" data-nv="${p.id}" min="-500" max="500" step="10" value="${ui.nudge[p.id]||0}">`:"").join("")}</div>
       <p style="font-size:13px;color:var(--dim)">${mo?"Пели под оригинал, а играет минус. Если он начинается не в тот же момент, подвиньте «Сдвиг минуса»: голоса поедут вместе с ним. ":""}Если голос идёт не в такт, подвиньте «сдвиг». Дорожку можно перематывать.</p>
-      <div class="lbl">Скачать</div><button class="sec" id="rvdl">⬇ Собрать голоса в файл (WAV)</button><div id="dlbox">${dlHtml()}</div>
-      <small style="color:var(--dim)">В файл попадают ваши голоса с текущими громкостью и сдвигами, от начала трека. Инструментал загружается в фоне во время записи и воспроизводится отдельным аудиофайлом.</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
+      <div class="lbl">Скачать</div><button class="sec" id="rvdl">${R.instBuf?"⬇ Собрать минус + голоса (WAV)":"⬇ Собрать голоса в файл (WAV)"}</button><div id="dlbox">${dlHtml()}</div>
+      <small style="color:var(--dim)">${R.instBuf?"В файл попадают минус и ваши голоса с текущими громкостью и сдвигами.":"Минус ещё качается или недоступен — в файл только голоса. Когда минус готов, обновите страницу или перезайдите в итог."}</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
       +`<button class="sec" id="rback" style="margin-top:12px">Ещё раз, тот же трек</button>${host?`<button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`:""}<button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   $.innerHTML=h+foot();bindSnd();
   if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}
@@ -804,7 +826,7 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
   const sk=el("rvseek");if(sk){sk.oninput=()=>{ui.drag=true;const t=+sk.value,tm=el("rvtime");if(tm)tm.textContent=clk(t)+" / "+clk(rvDur());lyrUpdate(t-(ui.moff||0)-(ui.lyoff||0))};
     sk.onchange=()=>{ui.drag=false;const t=+sk.value;ui.rvpos=t;if(R.play){rac();rvPlayFrom(t)}}}
   const mo=el("rvmo");if(mo){mo.oninput=()=>{ui.moff=+mo.value;const l=el("rvmol");if(l)l.textContent=ui.moff.toFixed(2)+" с";dlStale()};mo.onchange=()=>{if(R.play){rac();rvPlayFrom(rvCur())}}}
-  const vi=el("vi");if(vi)vi.oninput=()=>{ui.vol.inst=+vi.value;try{if(R.instAudio)R.instAudio.volume=ui.vol.inst/100;else R.yt?.setVolume(ui.vol.inst)}catch(e){}};
+  const vi=el("vi");if(vi)vi.oninput=()=>{ui.vol.inst=+vi.value;try{R.yt?.setVolume(ui.vol.inst)}catch(e){}const g=R.play?.gains?.inst;if(g)g.gain.value=+vi.value/100;dlStale()};
   Q("[data-vv]").forEach(o=>o.oninput=()=>{const id=o.dataset.vv;ui.vol.v[id]=+o.value;dlStale();const g=R.play?.gains[id];if(g)g.gain.value=+o.value/100});
   Q("[data-nv]").forEach(o=>{o.oninput=()=>{ui.nudge[o.dataset.nv]=+o.value;dlStale()};o.onchange=()=>{if(R.play){rac();rvPlayFrom(rvCur())}}});
   rRefresh();placeYT();
