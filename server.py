@@ -1,4 +1,4 @@
-import hashlib, hmac, json, math, os, random, re, time, threading, tempfile, base64
+import hashlib, hmac, json, math, os, random, re, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
@@ -988,207 +988,7 @@ _YTM = None
 
 def rblank(code):
     return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None, solo=False,
-                ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl=None, inst_err=None)
-
-
-# Минусы храним на диске (не в Supabase — base64 в JSON отваливается по размеру/таймауту).
-_INST_DIR = os.path.join(tempfile.gettempdir(), "volna_inst")
-os.makedirs(_INST_DIR, exist_ok=True)
-_INST_MIME = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/webm",
-              "mp3": "audio/mpeg", "ogg": "audio/ogg", "wav": "audio/wav"}
-
-
-def _inst_paths(code: str, vid: str):
-    """Префикс файлов для комнаты+vid. Ищем любой существующий audio.* """
-    base = os.path.join(_INST_DIR, f"{code}_{vid}")
-    for ext in ("m4a", "webm", "mp3", "opus", "mp4", "ogg", "wav"):
-        pth = f"{base}.{ext}"
-        if os.path.isfile(pth) and os.path.getsize(pth) > 1000:
-            return pth, _INST_MIME.get(ext, "audio/mp4")
-    return f"{base}.m4a", "audio/mp4"
-
-
-def _set_inst_dl(code: str, vid: str, status: str, err: str = ""):
-    try:
-        r = load(code)
-        if r and r.get("game") == "read" and (r.get("inst") or {}).get("vid") == vid:
-            r["inst_dl"] = status
-            r["inst_err"] = (err or "")[:300] if status == "err" else None
-            save(r)
-    except Exception as e:
-        print(f"INST status save FAIL {code}: {e}", flush=True)
-
-
-
-def _write_cookies_file():
-    """Cookies для yt-dlp.
-    1) YTDLP_COOKIES_FILE / /etc/secrets/*.txt
-    2) YTDLP_COOKIES_B64
-    3) YTDLP_COOKIES
-    """
-    candidates = []
-    env_path = (os.getenv("YTDLP_COOKIES_FILE") or "").strip()
-    if env_path:
-        candidates.append(env_path)
-    candidates += [
-        "/etc/secrets/cookies.txt",
-        "/etc/secrets/youtube_cookies.txt",
-        "/etc/secrets/ytdlp_cookies.txt",
-    ]
-    for cpath in candidates:
-        if cpath and os.path.isfile(cpath) and os.path.getsize(cpath) > 50:
-            # /etc/secrets на Render read-only, yt-dlp может пытаться обновить cookiefile → копируем
-            dest = os.path.join(_INST_DIR, "_cookies.txt")
-            try:
-                with open(cpath, "rb") as src, open(dest, "wb") as dst:
-                    dst.write(src.read())
-                print(f"INST cookies: файл {cpath} → {dest} ({os.path.getsize(dest)}b)", flush=True)
-                return dest
-            except Exception as e:
-                print(f"INST cookies copy FAIL {cpath}: {e}", flush=True)
-                return cpath  # на крайний случай
-
-    raw_b64 = (os.getenv("YTDLP_COOKIES_B64") or "").strip()
-    # убрать случайные пробелы/переносы из env
-    if raw_b64:
-        raw_b64 = "".join(raw_b64.split())
-    raw = (os.getenv("YTDLP_COOKIES") or "").strip()
-    body = ""
-    if raw_b64:
-        try:
-            body = base64.b64decode(raw_b64).decode("utf-8", errors="replace")
-        except Exception as e:
-            print(f"INST cookies B64 decode FAIL: {e}", flush=True)
-            body = ""
-    elif raw:
-        body = raw
-    if not body or len(body) < 50:
-        print("INST cookies: нет Secret File / YTDLP_COOKIES_B64 / YTDLP_COOKIES", flush=True)
-        return None
-
-    # пишем как есть (только нормализуем переносы), без переразбора полей — иначе ломается LOGIN_INFO
-    body = body.replace("\r\n", "\n").replace("\r", "\n")
-    if "\t" not in body and ".youtube.com" in body:
-        # Render схлопнул табы в пробелы — грубо восстановим 7 полей
-        fixed = []
-        for line in body.split("\n"):
-            if not line.strip() or line.startswith("#"):
-                fixed.append(line)
-                continue
-            parts = line.split()
-            if len(parts) >= 7:
-                fixed.append("\t".join(parts[:6] + [" ".join(parts[6:])]))
-            else:
-                fixed.append(line)
-        body = "\n".join(fixed)
-
-    path = os.path.join(_INST_DIR, "_cookies.txt")
-    with open(path, "w", encoding="utf-8") as cf:
-        if not body.lstrip().startswith("#"):
-            cf.write("# Netscape HTTP Cookie File\n")
-        cf.write(body if body.endswith("\n") else body + "\n")
-    n = sum(1 for line in body.split("\n") if line.strip() and not line.strip().startswith("#"))
-    has_tab = "\t" in body
-    print(f"INST cookies: записано ~{n} строк, tabs={has_tab} → {path}", flush=True)
-    return path
-
-
-def _dl_inst_worker(code: str, vid: str, gid: int):
-    """Фоновая загрузка минуса через yt-dlp → файл на диске."""
-    try:
-        from yt_dlp import YoutubeDL
-        path, _ = _inst_paths(code, vid)
-        if os.path.isfile(path) and os.path.getsize(path) > 1000:
-            _set_inst_dl(code, vid, "ok")
-            print(f"INST DL cache hit {code} {vid}", flush=True)
-            return
-
-        cookiefile = _write_cookies_file()
-        print(f"INST cookies path={cookiefile!r} exists={bool(cookiefile and os.path.isfile(cookiefile))}", flush=True)
-
-        outtmpl = os.path.join(_INST_DIR, f"{code}_{vid}.%(ext)s")
-        url = f"https://www.youtube.com/watch?v={vid}"
-        # несколько стратегий: cookies + разные player_client
-        attempts = [
-            ["android", "ios", "web"],
-            ["web", "mweb"],
-            ["tv", "android"],
-            ["ios"],
-        ]
-        last_err = None
-        for clients in attempts:
-            opts = {
-                "format": "bestaudio/best",
-                "outtmpl": outtmpl,
-                "quiet": True,
-                "no_warnings": True,
-                "noprogress": True,
-                "socket_timeout": 60,
-                "retries": 3,
-                "fragment_retries": 3,
-                "extractor_args": {"youtube": {"player_client": clients}},
-            }
-            if cookiefile:
-                opts["cookiefile"] = cookiefile
-            print(f"INST try clients={clients} cookie={bool(cookiefile)}", flush=True)
-            try:
-                with YoutubeDL(opts) as ydl:
-                    ydl.download([url])
-                path, mime = _inst_paths(code, vid)
-                if os.path.isfile(path) and os.path.getsize(path) > 1000:
-                    size = os.path.getsize(path)
-                    _set_inst_dl(code, vid, "ok")
-                    print(f"INST DL ok {code} {vid} {size}b {mime} clients={clients}", flush=True)
-                    return
-            except Exception as e:
-                last_err = e
-                print(f"INST try FAIL clients={clients}: {type(e).__name__}: {str(e)[:180]}", flush=True)
-                # подчистить частичный файл
-                for ext in ("m4a", "webm", "mp3", "opus", "mp4", "ogg", "part", "ytdl"):
-                    pth = f"{os.path.join(_INST_DIR, f'{code}_{vid}')}.{ext}"
-                    if os.path.isfile(pth):
-                        try:
-                            os.remove(pth)
-                        except OSError:
-                            pass
-
-        raise last_err or RuntimeError("yt-dlp не создал файл")
-    except Exception as e:
-        msg = f"{type(e).__name__}: {str(e)[:400]}"
-        print(f"INST DL FAIL {code} {vid}: {msg}", flush=True)
-        low = str(e).lower()
-        if "sign in" in low or "not a bot" in low or "confirm you" in low:
-            human = "YouTube: Sign in to confirm you're not a bot. Cookies не приняты с IP Render или протухли. " + msg
-        elif "cookie" in low or "read-only" in low:
-            human = "Ошибка cookies: " + msg
-        elif "format is not available" in low or "requested format" in low:
-            human = "Нет аудиоформата у этого видео. Выбери другую версию минуса. " + msg
-        elif "403" in low or "forbidden" in low:
-            human = "YouTube 403 Forbidden. Нужны свежие cookies. " + msg
-        else:
-            human = msg
-        _set_inst_dl(code, vid, "err", human)
-
-
-def start_inst_dl(r):
-    """Запускает фоновую загрузку минуса, если ещё не запущена для этого vid."""
-    inst = r.get("inst") or {}
-    vid = inst.get("vid") or ""
-    if not vid:
-        return
-    # уже есть файл — сразу ok
-    path, _ = _inst_paths(r["code"], vid)
-    if os.path.isfile(path) and os.path.getsize(path) > 1000:
-        if r.get("inst_dl") != "ok":
-            r["inst_dl"] = "ok"
-            save(r)
-        return
-    if r.get("inst_dl") == "pending":
-        return
-    r["inst_dl"] = "pending"
-    save(r)
-    t = threading.Thread(target=_dl_inst_worker, args=(r["code"], vid, r.get("gid", 0)), daemon=True)
-    t.start()
+                ready={}, t0=0, recs={}, done={}, over=False, round=0)
 
 
 def yt_id(s):
@@ -1353,7 +1153,7 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done", "inst_dl", "inst_err")
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done")
     v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
     v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
@@ -1429,9 +1229,8 @@ def r_pick(b: RPickIn, x_init: str = Header("")):
     if b.lyrics is not None:
         txt = b.lyrics.strip()[:20000]
         ly = None if not txt else (ly if ly and ly.get("text", "").strip() == txt else dict(text=txt, src="manual"))
-    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready", inst_dl=None, inst_err=None)
+    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready")
     save(r)
-    start_inst_dl(r)  # начинаем качать минус сразу после выбора — к концу записи обычно уже готов
     return view(r, u["id"])
 
 
@@ -1440,7 +1239,7 @@ def r_repick(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] in ("ready", "pick"):
-        r.update(phase="pick", ready={}, inst_dl=None, inst_err=None)
+        r.update(phase="pick", ready={})
         save(r)
     return view(r, u["id"])
 
@@ -1468,7 +1267,6 @@ def r_ready(b: RReadyIn, x_init: str = Header("")):
     r["ready"][u["id"]] = bool(b.ready)
     if (len(r["players"]) == 2 or (r.get("solo") and len(r["players"]) == 1)) and all(r["ready"].get(p["id"]) for p in r["players"]):
         r.update(phase="record", t0=time.time() + R_COUNT, recs={}, done={})
-        start_inst_dl(r)  # параллельно качаем минус файлом, пока поём
     save(r)
     return view(r, u["id"])
 
@@ -1497,6 +1295,7 @@ async def r_rec(request: Request, code: str, lag: float = 0, mime: str = "audio/
 
 @app.get("/api/r/rec")
 def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
+    import base64
     u = auth(x_init)
     r = r_room(code, u["id"])
     if r["phase"] not in ("review", "record") or i not in (0, 1) or i >= len(r["players"]):
@@ -1510,78 +1309,6 @@ def r_rec_get(code: str, i: int = 0, x_init: str = Header("")):
         raise HTTPException(404, "Записи нет")
     d = rows[0]["data"]
     return Response(content=base64.b64decode(d["b"]), media_type=d.get("mime") or "audio/webm", headers={"Cache-Control": "no-store"})
-
-
-@app.post("/api/r/inst/fetch")
-def r_inst_fetch(b: Code, x_init: str = Header("")):
-    """Ручной запуск скачивания минуса. Всегда отвечает JSON: {ok, err, size, inst_dl}."""
-    u = auth(x_init)
-    r = r_room(b.code, u["id"])
-    if r["phase"] not in ("review", "record", "ready"):
-        return {"ok": False, "err": "Сейчас минус качать нельзя", "size": 0, "inst_dl": r.get("inst_dl")}
-    inst = r.get("inst") or {}
-    vid = inst.get("vid") or ""
-    if not vid:
-        return {"ok": False, "err": "Минус не выбран", "size": 0, "inst_dl": None}
-    path, mime = _inst_paths(b.code, vid)
-    if os.path.isfile(path) and os.path.getsize(path) > 1000:
-        _set_inst_dl(b.code, vid, "ok")
-        return {"ok": True, "err": "", "size": os.path.getsize(path), "inst_dl": "ok", "mime": mime}
-    # сброс прошлого err и качаем синхронно
-    try:
-        r["inst_dl"] = "pending"
-        r["inst_err"] = None
-        save(r)
-    except Exception:
-        pass
-    print(f"INST manual fetch {b.code} {vid}", flush=True)
-    _dl_inst_worker(b.code, vid, r.get("gid", 0))
-    path, mime = _inst_paths(b.code, vid)
-    try:
-        r2 = load(b.code) or r
-    except Exception:
-        r2 = r
-    if os.path.isfile(path) and os.path.getsize(path) > 1000:
-        return {"ok": True, "err": "", "size": os.path.getsize(path), "inst_dl": "ok", "mime": mime}
-    return {"ok": False, "err": (r2.get("inst_err") or "yt-dlp не смог скачать").strip(),
-            "size": 0, "inst_dl": r2.get("inst_dl") or "err"}
-
-
-@app.get("/api/r/inst")
-def r_inst_get(code: str, x_init: str = Header("")):
-    """Скачанный минус (аудиофайл с диска). Если фон ещё не успел — качаем синхронно один раз."""
-    u = auth(x_init)
-    r = r_room(code, u["id"])
-    if r["phase"] not in ("review", "record", "ready"):
-        raise HTTPException(404, "Минуса нет")
-    inst = r.get("inst") or {}
-    vid = inst.get("vid") or ""
-    if not vid:
-        raise HTTPException(404, "Минус не выбран")
-    path, mime = _inst_paths(code, vid)
-    if not (os.path.isfile(path) and os.path.getsize(path) > 1000):
-        # фоновая загрузка не успела / упала — пробуем скачать сейчас (в review это ок)
-        print(f"INST on-demand start {code} {vid}", flush=True)
-        try:
-            _dl_inst_worker(code, vid, r.get("gid", 0))
-        except Exception as e:
-            print(f"INST on-demand FAIL: {e}", flush=True)
-        path, mime = _inst_paths(code, vid)
-    if not (os.path.isfile(path) and os.path.getsize(path) > 1000):
-        # перечитаем комнату — воркер мог записать inst_err
-        try:
-            r2 = load(code) or r
-        except Exception:
-            r2 = r
-        err = (r2.get("inst_err") or "").strip()
-        if r2.get("inst_dl") == "pending":
-            raise HTTPException(404, "Минус ещё качается, подождите")
-        raise HTTPException(404, err or "yt-dlp не смог скачать минус (часто нужны YTDLP_COOKIES)")
-    with open(path, "rb") as fh:
-        body = fh.read()
-    return Response(content=body, media_type=mime,
-                    headers={"Cache-Control": "no-store", "Content-Disposition": "inline",
-                             "Content-Length": str(len(body))})
 
 
 @app.post("/api/r/skip")
@@ -1602,7 +1329,6 @@ def r_back(b: Code, x_init: str = Header("")):
     r = r_room(b.code, u["id"])
     if r["phase"] in ("record", "review"):
         r.update(phase="ready", ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
-        # inst_dl оставляем: минус уже скачан, можно переиспользовать
         save(r)
     return view(r, u["id"])
 
@@ -1612,7 +1338,7 @@ def r_new(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
-        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1, inst_dl=None, inst_err=None)
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
         save(r)
     return view(r, u["id"])
 
