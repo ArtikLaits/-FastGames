@@ -1,9 +1,10 @@
-import hashlib, hmac, json, math, os, random, re, time
+import hashlib, hmac, json, math, os, random, re, time, threading, glob
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разработки без проверки Telegram
@@ -981,6 +982,44 @@ def a_new(b: Code, x_init: str = Header("")):
 R_COUNT = 6  # секунд от нажатия «Готов» у обоих до старта (на экране идёт обратный отсчёт)
 R_MAXLEN = 300  # запись идёт до конца трека, но не дольше 5 минут
 R_MAX_BYTES = 5_000_000  # запись (~96 кбит/с) за 300 с весит около 3,6 МБ
+# Минус готовится на сервере в фоне с момента старта записи.
+R_INST_DIR = os.path.join("/tmp", "fastgames_instrumentals")
+os.makedirs(R_INST_DIR, exist_ok=True)
+R_INST_JOBS = {}  # ключ (код комнаты, gid): {status, path, error}
+R_INST_LOCK = threading.Lock()
+
+
+def r_inst_key(code, gid):
+    return f"{code}_{gid}"
+
+
+def r_inst_download(code, gid, vid):
+    key = r_inst_key(code, gid)
+    with R_INST_LOCK:
+        job = R_INST_JOBS.setdefault(key, {"status": "queued", "path": None, "error": ""})
+        if job.get("status") in ("downloading", "ready"):
+            return
+        job.update(status="downloading", error="")
+    def work():
+        try:
+            import yt_dlp
+            prefix = os.path.join(R_INST_DIR, key)
+            opts = {"format": "bestaudio/best", "outtmpl": prefix + ".%(ext)s", "noplaylist": True,
+                    "quiet": True, "no_warnings": True, "retries": 2, "fragment_retries": 2}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download(["https://www.youtube.com/watch?v=" + vid])
+            files = [x for x in glob.glob(prefix + ".*") if os.path.isfile(x) and not x.endswith((".part", ".ytdl"))]
+            if not files:
+                raise RuntimeError("YouTube не вернул аудиофайл")
+            path = max(files, key=os.path.getsize)
+            with R_INST_LOCK:
+                R_INST_JOBS[key].update(status="ready", path=path, error="")
+        except Exception as e:
+            with R_INST_LOCK:
+                R_INST_JOBS[key].update(status="error", path=None, error=(str(e) or type(e).__name__)[:300])
+            print(f"INSTRUMENTAL DOWNLOAD FAIL {code}/{gid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
+    threading.Thread(target=work, daemon=True).start()
+
 INST_W = ("instrumental", "инструментал", "karaoke", "караоке", "минус", "backing track", "без вокала", "no vocal", "playback", "minus")
 BAD_W = ("cover", "кавер", "remix", "ремикс", "reaction", "реакци", "tutorial", "lesson", "урок", "live", "концерт", "nightcore", "slowed", "sped up", "speed up", "8d", "mashup", "piano", "guitar", "gitar")
 _YTM = None
@@ -1267,8 +1306,35 @@ def r_ready(b: RReadyIn, x_init: str = Header("")):
     r["ready"][u["id"]] = bool(b.ready)
     if (len(r["players"]) == 2 or (r.get("solo") and len(r["players"]) == 1)) and all(r["ready"].get(p["id"]) for p in r["players"]):
         r.update(phase="record", t0=time.time() + R_COUNT, recs={}, done={})
+        # Запускаем подготовку именно выбранного инструментала, не оригинала.
+        if r.get("inst", {}).get("vid"):
+            r_inst_download(r["code"], r["gid"], r["inst"]["vid"])
     save(r)
     return view(r, u["id"])
+
+
+@app.get("/api/r/instrumental/status")
+def r_inst_status(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    key = r_inst_key(r["code"], r.get("gid", 0))
+    with R_INST_LOCK:
+        j = dict(R_INST_JOBS.get(key) or {"status": "missing", "error": "Фоновая загрузка не запускалась"})
+    return {"status": j["status"], "error": j.get("error", "")}
+
+
+@app.get("/api/r/instrumental")
+def r_inst_file(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    key = r_inst_key(r["code"], r.get("gid", 0))
+    with R_INST_LOCK:
+        j = dict(R_INST_JOBS.get(key) or {})
+    if j.get("status") != "ready" or not j.get("path") or not os.path.isfile(j["path"]):
+        raise HTTPException(404, "Инструментал ещё не готов")
+    ext = os.path.splitext(j["path"])[1].lower()
+    media = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".webm": "audio/webm", ".opus": "audio/ogg", ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(ext, "application/octet-stream")
+    return FileResponse(j["path"], media_type=media, filename="instrumental" + ext, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/r/rec")
