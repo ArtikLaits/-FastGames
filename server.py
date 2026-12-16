@@ -1031,7 +1031,9 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
             return
         outtmpl = os.path.join(_INST_DIR, f"{code}_{vid}.%(ext)s")
         opts = {
-            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+            # без жёсткого фильтра по ext — иначе "Requested format is not available"
+            "format": "bestaudio/best",
+            "format_sort": ["aext:m4a", "aext:webm", "aext:mp3", "abr", "acodec"],
             "outtmpl": outtmpl,
             "quiet": True,
             "no_warnings": True,
@@ -1039,7 +1041,7 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
             "socket_timeout": 60,
             "retries": 5,
             "fragment_retries": 5,
-            "extractor_args": {"youtube": {"player_client": ["android", "web", "ios", "mweb"]}},
+            "extractor_args": {"youtube": {"player_client": ["android", "ios", "web", "mweb"]}},
         }
         # Cookies из env: без них YouTube с Render почти всегда отвечает "Sign in to confirm you're not a bot"
         cookies = (os.getenv("YTDLP_COOKIES") or "").strip()
@@ -1068,6 +1070,8 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
             human = "YouTube требует cookies (Sign in to confirm you're not a bot). Добавь YTDLP_COOKIES на Render."
         elif "cookie" in low:
             human = "Проблема с cookies. Обнови YTDLP_COOKIES (экспорт из браузера)."
+        elif "format is not available" in low or "requested format" in low:
+            human = "Нет подходящего аудиоформата у этого видео. Попробуй другую версию минуса."
         elif "403" in low or "forbidden" in low:
             human = "YouTube вернул 403 Forbidden. Нужны свежие cookies."
         elif "private" in low or "unavailable" in low:
