@@ -1022,11 +1022,9 @@ def _set_inst_dl(code: str, vid: str, status: str, err: str = ""):
 
 def _write_cookies_file():
     """Cookies для yt-dlp.
-    Порядок:
-      1) YTDLP_COOKIES_FILE = путь к netscape-файлу (Render Secret File)
-      2) /etc/secrets/cookies.txt или /etc/secrets/youtube_cookies.txt
-      3) YTDLP_COOKIES_B64
-      4) YTDLP_COOKIES (текст)
+    1) YTDLP_COOKIES_FILE / /etc/secrets/*.txt
+    2) YTDLP_COOKIES_B64
+    3) YTDLP_COOKIES
     """
     candidates = []
     env_path = (os.getenv("YTDLP_COOKIES_FILE") or "").strip()
@@ -1039,10 +1037,21 @@ def _write_cookies_file():
     ]
     for cpath in candidates:
         if cpath and os.path.isfile(cpath) and os.path.getsize(cpath) > 50:
-            print(f"INST cookies: файл {cpath} ({os.path.getsize(cpath)}b)", flush=True)
-            return cpath
+            # /etc/secrets на Render read-only, yt-dlp может пытаться обновить cookiefile → копируем
+            dest = os.path.join(_INST_DIR, "_cookies.txt")
+            try:
+                with open(cpath, "rb") as src, open(dest, "wb") as dst:
+                    dst.write(src.read())
+                print(f"INST cookies: файл {cpath} → {dest} ({os.path.getsize(dest)}b)", flush=True)
+                return dest
+            except Exception as e:
+                print(f"INST cookies copy FAIL {cpath}: {e}", flush=True)
+                return cpath  # на крайний случай
 
-    raw_b64 = (os.getenv("YTDLP_COOKIES_B64") or "").strip().replace("\n", "").replace("\r", "").replace(" ", "")
+    raw_b64 = (os.getenv("YTDLP_COOKIES_B64") or "").strip()
+    # убрать случайные пробелы/переносы из env
+    if raw_b64:
+        raw_b64 = "".join(raw_b64.split())
     raw = (os.getenv("YTDLP_COOKIES") or "").strip()
     body = ""
     if raw_b64:
@@ -1053,37 +1062,34 @@ def _write_cookies_file():
             body = ""
     elif raw:
         body = raw
-    if not body:
+    if not body or len(body) < 50:
         print("INST cookies: нет Secret File / YTDLP_COOKIES_B64 / YTDLP_COOKIES", flush=True)
         return None
-    lines = []
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("#"):
-            lines.append(line)
-            continue
-        if "\t" in line:
-            parts = line.split("\t")
-        else:
+
+    # пишем как есть (только нормализуем переносы), без переразбора полей — иначе ломается LOGIN_INFO
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    if "\t" not in body and ".youtube.com" in body:
+        # Render схлопнул табы в пробелы — грубо восстановим 7 полей
+        fixed = []
+        for line in body.split("\n"):
+            if not line.strip() or line.startswith("#"):
+                fixed.append(line)
+                continue
             parts = line.split()
-        if len(parts) >= 7:
-            domain, flag, path, secure, exp, name = parts[:6]
-            value = "\t".join(parts[6:]) if "\t" in line else " ".join(parts[6:])
-            lines.append("\t".join([domain, flag, path, secure, exp, name, value]))
-        else:
-            lines.append(line)
-    if not any(not l.startswith("#") for l in lines):
-        print("INST cookies: файл пустой после разбора", flush=True)
-        return None
+            if len(parts) >= 7:
+                fixed.append("\t".join(parts[:6] + [" ".join(parts[6:])]))
+            else:
+                fixed.append(line)
+        body = "\n".join(fixed)
+
     path = os.path.join(_INST_DIR, "_cookies.txt")
     with open(path, "w", encoding="utf-8") as cf:
-        if not lines[0].startswith("#"):
+        if not body.lstrip().startswith("#"):
             cf.write("# Netscape HTTP Cookie File\n")
-        cf.write("\n".join(lines) + "\n")
-    n = sum(1 for l in lines if not l.startswith("#"))
-    print(f"INST cookies: записано {n} шт → {path}", flush=True)
+        cf.write(body if body.endswith("\n") else body + "\n")
+    n = sum(1 for line in body.split("\n") if line.strip() and not line.strip().startswith("#"))
+    has_tab = "\t" in body
+    print(f"INST cookies: записано ~{n} строк, tabs={has_tab} → {path}", flush=True)
     return path
 
 
@@ -1125,20 +1131,17 @@ def _dl_inst_worker(code: str, vid: str, gid: int):
         _set_inst_dl(code, vid, "ok")
         print(f"INST DL ok {code} {vid} {size}b {mime}", flush=True)
     except Exception as e:
-        msg = f"{type(e).__name__}: {str(e)[:250]}"
+        msg = f"{type(e).__name__}: {str(e)[:400]}"
         print(f"INST DL FAIL {code} {vid}: {msg}", flush=True)
-        # короткая человеческая ошибка
         low = str(e).lower()
         if "sign in" in low or "not a bot" in low or "confirm you" in low:
-            human = "YouTube требует cookies. Поставь YTDLP_COOKIES_B64 (base64 от netscape-файла) на Render."
+            human = "YouTube: Sign in to confirm you're not a bot. Cookies не приняты или протухли. " + msg
         elif "cookie" in low:
-            human = "Проблема с cookies. Обнови YTDLP_COOKIES_B64 (свежий экспорт → base64)."
+            human = "Ошибка cookies: " + msg
         elif "format is not available" in low or "requested format" in low:
-            human = "Нет подходящего аудиоформата у этого видео. Попробуй другую версию минуса."
+            human = "Нет аудиоформата у этого видео. Выбери другую версию минуса. " + msg
         elif "403" in low or "forbidden" in low:
-            human = "YouTube вернул 403 Forbidden. Нужны свежие cookies."
-        elif "private" in low or "unavailable" in low:
-            human = "Видео недоступно (private/удалено/регион)."
+            human = "YouTube 403 Forbidden. Нужны свежие cookies. " + msg
         else:
             human = msg
         _set_inst_dl(code, vid, "err", human)
