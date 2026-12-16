@@ -243,7 +243,7 @@ def health():
         db = True
     except sqlite3.Error:
         db = False
-    return {"ok": True, "db": db}
+    return {"ok": True, "db": db, "meddling-where-you-shouldnt-be": True}
 
 
 @app.get("/api/state")
