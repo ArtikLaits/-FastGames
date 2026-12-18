@@ -330,13 +330,6 @@ textarea.lyi{border-radius:20px}
 
 /* ═══════════ REAL LIQUID GLASS · SVG-рефракция (как в liquid-glass-main) ═══════════ */
 /* ambient-фон: цветные огни + тонкая сетка — именно их стекло и преломляет */
-.amb{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:radial-gradient(120% 80% at 50% 0%,var(--bg2),var(--bg))}
-.amb i{position:absolute;border-radius:50%;width:78vmax;height:78vmax;will-change:transform}
-.amb i:nth-child(1){left:-28vmax;top:-26vmax;background:radial-gradient(circle,rgba(110,139,255,.55),transparent 62%);animation:drift1 26s ease-in-out infinite alternate}
-.amb i:nth-child(2){right:-34vmax;top:18vh;background:radial-gradient(circle,rgba(61,227,208,.38),transparent 62%);animation:drift2 32s ease-in-out infinite alternate}
-.amb i:nth-child(3){left:-20vmax;bottom:-34vmax;background:radial-gradient(circle,rgba(167,139,250,.5),transparent 62%);animation:drift3 29s ease-in-out infinite alternate}
-.amb i:nth-child(4){right:-14vmax;bottom:-22vmax;width:52vmax;height:52vmax;background:radial-gradient(circle,rgba(255,179,64,.34),transparent 62%);animation:drift1 36s ease-in-out infinite alternate-reverse}
-.amb::after{content:"";position:absolute;inset:0;
  background:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(255,255,255,.055) 0 1px,transparent 1px 46px)}
 :root[data-theme=light] .amb i:nth-child(1){background:radial-gradient(circle,rgba(110,139,255,.4),transparent 62%)}
 :root[data-theme=light] .amb i:nth-child(2){background:radial-gradient(circle,rgba(0,200,180,.3),transparent 62%)}
