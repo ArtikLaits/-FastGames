@@ -682,17 +682,18 @@ function dlStale(){if(ui.dl&&ui.dl.url){try{URL.revokeObjectURL(ui.dl.url)}catch
 function dlHtml(){const d=ui.dl;if(!d)return"";if(d.err)return`<p class="err">${esc(d.err)}</p>`;
   return`<audio controls src="${d.url}" style="width:100%;margin-top:8px"></audio><a class="sec" href="${d.url}" download="${esc(d.name)}">⬇ Скачать (${(d.size/1048576).toFixed(1)} МБ)</a>${navigator.share?`<button class="sec" id="rvsh" style="margin-top:8px">Поделиться файлом</button>`:""}
     <small style="color:var(--dim)">Если скачивание не началось (так бывает внутри Telegram), нажмите «Поделиться файлом» или откройте игру в браузере.</small>`}
-async function rvDownload(){const s=S,b=el("rvdl");if(b){b.disabled=true;b.textContent="Собираем файл…"}dlStale();
-  try{const off=ui.moff||0,sr=44100,vs=[];let D=0;
-    s.players.forEach(p=>{const buf=R.voices?.[p.id],m=s.recs[p.id];if(!buf||!m)return;const st=-(m.lag+(ui.nudge[p.id]||0)/1000)+off;D=Math.max(D,st+buf.duration);vs.push({buf,st,g:(ui.vol.v[p.id]??100)/100})});
-    if(!vs.length)throw new Error("Нет записей");
-    D=Math.min(600,Math.max(1,Math.ceil(D)));const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new OC(1,Math.ceil(D*sr),sr);
-    vs.forEach(v=>{const g=oc.createGain();g.gain.value=v.g;g.connect(oc.destination);const src=oc.createBufferSource();src.buffer=v.buf;src.connect(g);if(v.st>=0)src.start(v.st);else src.start(0,-v.st)});
-    const out=await oc.startRendering(),f=out.getChannelData(0);let pk=0;for(let i=0;i<f.length;i++){const a=Math.abs(f[i]);if(a>pk)pk=a}
-    const blob=wavBlob(f,sr,pk>0?Math.min(4,.89/pk):1),name=(s.track.title||"track").replace(/[\\\/:*?"<>|]+/g,"").trim().slice(0,60)+" (караоке).wav";
-    ui.dl={url:URL.createObjectURL(blob),blob,name,size:blob.size}}
-  catch(e){ui.dl={err:"Не получилось собрать файл: "+e.message}}
-  const bx=el("dlbox");if(bx){bx.innerHTML=dlHtml();const sh=el("rvsh");if(sh)sh.onclick=rvShare}const bb=el("rvdl");if(bb){bb.disabled=false;bb.textContent="⬇ Собрать голоса заново"}}
+async function rvDownload(){const s=S,b=el("rvdl");if(b){b.disabled=true;b.textContent="Собираем MP3…"}dlStale();
+  try{
+    const voice_vol={};const nudge={};
+    s.players.forEach(p=>{voice_vol[p.id]=ui.vol?.v?.[p.id]??100;nudge[p.id]=ui.nudge?.[p.id]??0});
+    const resp=await fetch("/api/r/mix",{method:"POST",headers:{"X-Init":init,"Content-Type":"application/json"},
+      body:JSON.stringify({code,inst_volume:ui.vol?.inst??100,voice_vol,nudge,offset:ui.moff??0})});
+    if(!resp.ok){let msg="Ошибка сборки";try{msg=(await resp.json()).detail||msg}catch(e){}throw new Error(msg)}
+    const blob=await resp.blob(),name=(s.track.title||"track").replace(/[\\\/:*?"<>|]+/g,"").trim().slice(0,60)+" (караоке).mp3";
+    ui.dl={url:URL.createObjectURL(blob),blob,name,size:blob.size};
+  }catch(e){ui.dl={err:e.message}}
+  const bx=el("dlbox");if(bx){bx.innerHTML=dlHtml();const sh=el("rvsh");if(sh)sh.onclick=rvShare}
+  const bb=el("rvdl");if(bb){bb.disabled=s.inst_dl?.status!=="ready";bb.textContent="⬇ Собрать файл заново"}}
 function rvShare(){const d=ui.dl;if(!d||!d.blob)return;const f=new File([d.blob],d.name,{type:"audio/wav"});
   if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f],title:d.name}).catch(()=>{});else{note("Этот браузер не умеет делиться файлами, откройте игру в браузере");setTimeout(unnote,3500)}}
 function rReset(){rAbort();rvStop();micOff();try{R.yt?.pauseVideo()}catch(e){}if(R.box)R.box.style.cssText="position:fixed;left:-9999px;top:0;width:320px;height:180px;pointer-events:none"}
@@ -711,7 +712,7 @@ const FAQR=()=>`<div class="sh"><div class="shh"><b>Как играть</b><butt
   <h3>Итог</h3><p>В итоге играет минус и ваши записи поверх него. Дорожку можно перематывать. Если вы пели под оригинал, а минус начинается не в тот же момент, подвиньте «Сдвиг минуса». Если голос идёт не в такт (например, из-за блютуз-наушников), подвиньте «сдвиг» у голоса. Голоса можно скачать файлом: минус из YouTube сохранить нельзя, поэтому в файл попадают только голоса, а наложить их на свою копию трека можно в любом редакторе.</p>
   <h3>Если что-то не работает</h3><p>В лобби есть проверка микрофона. Если видео нельзя встроить, выберите другое. Часть версий в YouTube бывает недоступна.</p></div>`;
 function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0].id===s.me,mi=s.players.findIndex(p=>p.id===s.me),fr=s.players[1-mi]||{id:"",name:""},tr=s.track;
-  const slot=`<div class="ytslot" id="ytslot">${ui.yterr?esc(ui.yterr):"Здесь появится плеер YouTube"}</div>`;
+  const slot=`<div class="ytslot" id="ytslot">${ui.yterr?esc(ui.yterr):"Здесь появится аудио"}</div>`;
   const hd=(t)=>`<div class="top"><span>${t}</span>${faqB}</div>`;
   const tc=tr?`<div class="alb"><img src="${esc(tr.thumb)}"><div style="min-width:0"><b>${esc(tr.title)}</b><small>${esc(tr.artist)}</small></div></div>`:"";
   const pl=s.players.map(p=>`<span class="pch">${esc(p.name)}${p.id===s.players[0].id?" 👑":""}</span>`).join("")+(s.players.length<2?(s.solo?`<span class="pch">🎤 соло</span>`:`<span class="pch wait">ждём друга…</span>`):"");
@@ -742,7 +743,7 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
         <div id="lyprev">${(ui.lyr||"").trim()?lyrLeg(lp,nm)+`<div class="lyr" style="max-height:28vh">${lyrInner(lp,nm)}</div>`:""}</div>
         <button class="main" id="pok" ${okp?"":"disabled"} style="margin-top:12px">Дальше</button><button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`}}
   else if(s.phase==="ready"){const nm=x=>esc(x.title);
-    h=hd("Караоке")+tc+slot+`<div class="lbl">Версии</div>
+    h=hd("Караоке")+tc+slot+`<div class="hp">${s.inst_dl?.status==="ready"?"✓ Инструментал скачан в фоне и будет добавлен в итоговый файл.":s.inst_dl?.status==="error"?"Не удалось скачать инструментал: "+esc(s.inst_dl.message||"ошибка загрузки"):"Инструментал скачивается в фоне. Можно начинать игру — загрузка продолжится."}</div><div class="lbl">Версии</div>
       <div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.inst.vid}">▶</button><div class="vt"><b>${nm(s.inst)}</b><small>минус${s.inst.dur?" · "+mmss(s.inst.dur):""} · ${s.mode==="orig"?"играет в итоге":"под него поём"}</small></div></div>
       ${s.orig?`<div class="vrow" style="cursor:default"><button class="pbtn" data-pv="${s.orig.vid}">▶</button><div class="vt"><b>${nm(s.orig)}</b><small>${s.mode==="inst"?"оригинал, послушать заранее":"оригинал · под него поём"}</small></div></div>`:""}
       <div class="hp">🎧 Наденьте наушники. Поём под ${s.mode==="orig"?"оригинал":"минус"}, запись идёт до конца трека, свою можно остановить раньше.<br><small style="color:var(--dim)">Текст: ${s.lyrics?(ui.lyp.sy?"есть, строки подсветятся в такт":"есть, без подсветки"):"нет"}</small></div>
@@ -761,17 +762,15 @@ function drawR(){const s=S;if(!s||s.game!=="read")return;const host=s.players[0]
       ${q.st==="sent"&&!s.done[fr.id]&&!s.solo?`<button class="sec" id="rskip" style="margin-top:8px">Не ждать друга</button>`:""}
       <button class="sec" id="rcancel" style="margin-top:8px">Отмена</button>`}
   else{const rv=ui.rv||{st:"load"},nn=Object.keys(s.recs).length,D=Math.max(1,Math.round(rvDur())),ps=ui.rvpos||0,mo=s.mode==="orig";
-    h=hd("Итог")+`<h1>Слушаем</h1>${tc}${slot}`
+    h=hd("Итог")+`<h1>Готово</h1>${tc}`
       +(rv.st==="load"?`<p>Загружаем записи…</p>`:rv.st==="err"?`<p class="err">${esc(rv.msg)}</p>`:`${ui.rvErr?`<p class="err">${esc(ui.rvErr)}</p>`:""}${nn?`
-      <div class="seekw"><input type="range" class="seek" id="rvseek" min="0" max="${D}" step="0.1" value="${ps}"><div class="seekt"><span id="rvtime">${clk(ps)} / ${clk(D)}</span></div></div>
-      <button class="main" id="rvplay">${R.play?"❚❚ Пауза":"▶ Слушать итог"}</button>
       ${lyrBox()}${lyrCtl()}
       <div class="lbl">Громкость и сдвиг</div><div class="mx"><span>Минус</span><input type="range" id="vi" min="0" max="100" value="${ui.vol.inst}">
       ${mo?`<span>Сдвиг минуса <b id="rvmol" style="color:var(--teal)">${(ui.moff||0).toFixed(2)} с</b></span><input type="range" id="rvmo" min="-15" max="15" step="0.05" value="${ui.moff||0}">`:""}
       ${s.players.map(p=>s.recs[p.id]?`<span>${esc(p.id===s.me?"Вы":p.name)}</span><input type="range" data-vv="${p.id}" min="0" max="100" value="${ui.vol.v[p.id]??100}"><span style="color:var(--dim)">сдвиг, мс</span><input type="range" data-nv="${p.id}" min="-500" max="500" step="10" value="${ui.nudge[p.id]||0}">`:"").join("")}</div>
       <p style="font-size:13px;color:var(--dim)">${mo?"Пели под оригинал, а играет минус. Если он начинается не в тот же момент, подвиньте «Сдвиг минуса»: голоса поедут вместе с ним. ":""}Если голос идёт не в такт, подвиньте «сдвиг». Дорожку можно перематывать.</p>
-      <div class="lbl">Скачать</div><button class="sec" id="rvdl">⬇ Собрать голоса в файл (WAV)</button><div id="dlbox">${dlHtml()}</div>
-      <small style="color:var(--dim)">В файл попадают ваши голоса с текущими громкостью и сдвигами, от начала трека. Минус из YouTube сохранить нельзя: наложите файл на свою копию трека в любом редакторе.</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
+      <div class="lbl">Итоговый файл</div><p style="font-size:13px;color:var(--dim)">${s.inst_dl?.status==="ready"?"Инструментал готов. Можно собирать MP3.":s.inst_dl?.status==="error"?"Ошибка загрузки инструментала: "+esc(s.inst_dl.message||"попробуйте выбрать другую версию"):"Инструментал ещё скачивается в фоне. Кнопка станет доступна автоматически."}</p><button class="sec" id="rvdl" ${s.inst_dl?.status==="ready"?"":"disabled"}>⬇ Собрать итоговый файл с инструменталом (MP3)</button><div id="dlbox">${dlHtml()}</div>
+      <small style="color:var(--dim)">Файл содержит скачанный инструментал и ваши голоса с выбранными громкостями и сдвигами. Оригинал не скачивается.</small>`:`<p>Ни одной записи не получилось сохранить.</p>`}`)
       +`<button class="sec" id="rback" style="margin-top:12px">Ещё раз, тот же трек</button>${host?`<button class="sec" id="rnew" style="margin-top:8px">Другой трек</button>`:""}<button class="sec" id="home" style="margin-top:8px">В меню</button>`}
   $.innerHTML=h+foot();bindSnd();
   if(hadq&&el("q")){el("q").focus();el("q").setSelectionRange(1e4,1e4)}

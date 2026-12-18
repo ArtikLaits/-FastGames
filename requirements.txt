@@ -2,3 +2,5 @@ fastapi
 uvicorn
 httpx
 ytmusicapi
+
+yt-dlp>=2025.1.15

@@ -9,7 +9,7 @@
 
 ## 1. Пакеты и пользователь
 ```bash
-apt update && apt install -y python3-venv python3-pip caddy ufw unzip
+apt update && apt install -y python3-venv python3-pip ffmpeg caddy ufw unzip
 useradd -r -m -d /opt/fastgames -s /usr/sbin/nologin fastgames || true
 ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
 ```
@@ -63,3 +63,7 @@ chown -R fastgames:fastgames /opt/fastgames && systemctl restart fastgames
 - Логи: `journalctl -u fastgames -f`
 - Резервная копия комнат не нужна (они живут 2 дня), но файл базы: `/opt/fastgames/data/rooms.db`
 - Перевыпустите токен бота в BotFather (`/revoke`), он ранее светился в переписке, и впишите новый в `/etc/fastgames.env`.
+
+
+## Караоке: загрузка инструментала и сборка MP3
+Пакет `yt-dlp` устанавливается из Python Package Index по `requirements.txt` (исходники стороннего проекта не изменяются). Для его работы на VPS обязателен `ffmpeg` (установлен командой выше). После выбора версий сервер начинает скачивать **только выбранный инструментал** в фоне. Оригинал не загружается. В конце записи сервер через FFmpeg собирает MP3 из инструментала и голосовых дорожек.

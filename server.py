@@ -1,5 +1,5 @@
-import hashlib, hmac, json, math, os, random, re, sqlite3, threading, time
-from urllib.parse import parse_qsl
+import base64, hashlib, hmac, json, math, os, random, re, shutil, sqlite3, subprocess, tempfile, threading, time
+from urllib.parse import parse_qsl, quote
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -9,6 +9,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # пусто = режим разрабо
 APP_LINK = os.getenv("APP_LINK", "")    # например https://t.me/my_bot/volna
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "rooms.db"))
 os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+MEDIA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "karaoke")
+os.makedirs(MEDIA_DIR, exist_ok=True)
 _db = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)  # autocommit, одна общая связь
 _db.execute("PRAGMA journal_mode=WAL")
 _db.execute("PRAGMA synchronous=NORMAL")
@@ -1011,7 +1013,7 @@ _YTM = None
 
 def rblank(code):
     return dict(code=code, game="read", players=[], phase="lobby", gid=0, track=None, cands=None, orig=None, inst=None, len=R_MAXLEN, mode="orig", lyrics=None, solo=False,
-                ready={}, t0=0, recs={}, done={}, over=False, round=0)
+                ready={}, t0=0, recs={}, done={}, over=False, round=0, inst_dl={"status":"idle"}, inst_file="")
 
 
 def yt_id(s):
@@ -1176,7 +1178,7 @@ def r_expire(r) -> bool:
 
 
 def rview(r, uid):
-    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done")
+    keys = ("code", "game", "players", "phase", "gid", "track", "cands", "orig", "inst", "len", "mode", "lyrics", "solo", "t0", "over", "recs", "done", "inst_dl")
     v = {k: r.get(k) for k in keys}  # get: в старых комнатах новых полей (mode, lyrics) ещё нет
     v.update(me=uid, link=APP_LINK, round=r["gid"], now=time.time(), kind="songs", count=R_COUNT,
              my_ready=bool(r["ready"].get(uid)), fr_ready=any(v for k, v in r["ready"].items() if k != uid),
@@ -1201,6 +1203,13 @@ class RSoloIn(Code):
 
 class RReadyIn(Code):
     ready: bool = True
+
+
+class RMixIn(Code):
+    inst_volume: int = 100
+    voice_vol: dict = {}
+    nudge: dict = {}
+    offset: float = 0
 
 
 def r_pick_obj(r, s, name):
@@ -1235,6 +1244,51 @@ def r_track(b: RTrackIn, x_init: str = Header("")):
     return view(r, u["id"])
 
 
+
+def r_download_instrumental(code: str, gid: int, vid: str):
+    """Фоновая загрузка только выбранного инструментала; оригинал никогда не передаётся сюда."""
+    base = os.path.join(MEDIA_DIR, f"{code}_{gid}_instrumental")
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({
+            "format": "bestaudio/best",
+            "outtmpl": base + ".%(ext)s",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "retries": 3,
+            "fragment_retries": 3,
+            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
+        }) as ydl:
+            ydl.download([f"https://www.youtube.com/watch?v={vid}"])
+        target = base + ".mp3"
+        if not os.path.isfile(target) or os.path.getsize(target) < 1024:
+            raise RuntimeError("yt-dlp не создал MP3-файл")
+        r = load(code)
+        if r and r.get("gid") == gid and r.get("inst", {}).get("vid") == vid:
+            r["inst_file"] = target
+            r["inst_dl"] = {"status": "ready", "size": os.path.getsize(target)}
+            save(r)
+    except Exception as e:
+        print(f"KARAOKE DOWNLOAD FAIL {type(e).__name__}: {str(e)[:300]}", flush=True)
+        r = load(code)
+        if r and r.get("gid") == gid:
+            r["inst_dl"] = {"status": "error", "message": "Не удалось скачать инструментал. Проверьте ссылку и доступность видео."}
+            save(r)
+
+
+def r_start_instrumental_download(r):
+    inst = r.get("inst") or {}
+    vid = inst.get("vid") or ""
+    if not vid:
+        r["inst_dl"] = {"status": "error", "message": "Не выбран инструментал"}
+        return
+    r["inst_dl"] = {"status": "downloading"}
+    r["inst_file"] = ""
+    save(r)
+    threading.Thread(target=r_download_instrumental, args=(r["code"], r["gid"], vid), daemon=True).start()
+
+
 @app.post("/api/r/pick")
 def r_pick(b: RPickIn, x_init: str = Header("")):
     u = auth(x_init)
@@ -1252,9 +1306,85 @@ def r_pick(b: RPickIn, x_init: str = Header("")):
     if b.lyrics is not None:
         txt = b.lyrics.strip()[:20000]
         ly = None if not txt else (ly if ly and ly.get("text", "").strip() == txt else dict(text=txt, src="manual"))
-    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready")
+    r.update(inst=inst, orig=orig, mode=mode, lyrics=ly, len=R_MAXLEN, ready={}, phase="ready", inst_dl={"status":"queued"}, inst_file="")
     save(r)
+    r_start_instrumental_download(r)
     return view(r, u["id"])
+
+
+
+@app.get("/api/r/inst-status")
+def r_inst_status(code: str, x_init: str = Header("")):
+    u = auth(x_init)
+    r = r_room(code, u["id"])
+    return r.get("inst_dl") or {"status": "idle"}
+
+
+@app.post("/api/r/mix")
+def r_mix(b: RMixIn, x_init: str = Header("")):
+    """Собирает MP3: скачанный инструментал + сохранённые голоса. Оригинал не используется."""
+    u = auth(x_init)
+    r = r_room(b.code, u["id"])
+    if r.get("phase") != "review":
+        raise HTTPException(400, "Файл доступен после завершения записи")
+    inst_path = r.get("inst_file") or ""
+    if not inst_path or not os.path.isfile(inst_path):
+        status = (r.get("inst_dl") or {}).get("status")
+        raise HTTPException(409, "Инструментал ещё загружается" if status in ("queued", "downloading") else "Инструментал не удалось скачать")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise HTTPException(503, "На сервере не установлен FFmpeg")
+    out_path = os.path.join(MEDIA_DIR, f"{r['code']}_{r['gid']}_karaoke.mp3")
+    inputs = [inst_path]
+    filters = [f"[0:a]volume={max(0,min(150,b.inst_volume))/100:.3f}[a0]"]
+    labels = ["[a0]"]
+    temp_paths = []
+    try:
+        for i, player in enumerate(r.get("players", [])[:2]):
+            meta = (r.get("recs") or {}).get(player["id"])
+            if not meta:
+                continue
+            row = db_get(f"{r['code']}~{i}")
+            if not row or not row.get("b"):
+                continue
+            raw = base64.b64decode(row["b"])
+            suffix = ".m4a" if "mp4" in (meta.get("mime") or "") else ".webm"
+            fd, vp = tempfile.mkstemp(prefix=f"{r['code']}_{i}_", suffix=suffix, dir=MEDIA_DIR)
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            temp_paths.append(vp)
+            inputs.append(vp)
+            vol = max(0, min(150, int((b.voice_vol or {}).get(player["id"], 100)))) / 100
+            lag = float(meta.get("lag") or 0) + float((b.nudge or {}).get(player["id"], 0)) / 1000
+            start = -lag + max(-15, min(15, float(b.offset or 0)))
+            label = f"a{i+1}"
+            if start >= 0:
+                filters.append(f"[{len(inputs)-1}:a]adelay={int(start*1000)}:all=1,volume={vol:.3f}[{label}]")
+            else:
+                filters.append(f"[{len(inputs)-1}:a]atrim=start={-start:.3f},asetpts=PTS-STARTPTS,volume={vol:.3f}[{label}]")
+            labels.append(f"[{label}]")
+        filters.append("".join(labels) + f"amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0[out]")
+        cmd = [ffmpeg, "-y"]
+        for inp in inputs:
+            cmd += ["-i", inp]
+        cmd += ["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out_path]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if proc.returncode or not os.path.isfile(out_path):
+            raise RuntimeError((proc.stderr or "FFmpeg error")[-1200:])
+        data = open(out_path, "rb").read()
+        name = re.sub(r'[\\/:*?"<>|]+', "", (r.get("track") or {}).get("title") or "track").strip()[:60] or "track"
+        return Response(content=data, media_type="audio/mpeg",
+                        headers={"Content-Disposition": f"attachment; filename=karaoke.mp3; filename*=UTF-8''{quote(name + ' (караоке).mp3')}",
+                                 "Cache-Control": "no-store"})
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Сборка файла заняла слишком много времени")
+    except Exception as e:
+        print(f"KARAOKE MIX FAIL {type(e).__name__}: {str(e)[:300]}", flush=True)
+        raise HTTPException(500, "Не удалось собрать итоговый файл")
+    finally:
+        for path in temp_paths:
+            try: os.remove(path)
+            except OSError: pass
 
 
 @app.post("/api/r/repick")
@@ -1349,8 +1479,10 @@ def r_back(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["phase"] in ("record", "review"):
-        r.update(phase="ready", ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        r.update(phase="ready", ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1,
+                 inst_dl={"status":"queued"}, inst_file="")
         save(r)
+        r_start_instrumental_download(r)
     return view(r, u["id"])
 
 
@@ -1359,7 +1491,8 @@ def r_new(b: Code, x_init: str = Header("")):
     u = auth(x_init)
     r = r_room(b.code, u["id"])
     if r["players"][0]["id"] == u["id"] and r["phase"] != "lobby":
-        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1)
+        r.update(phase="lobby", track=None, cands=None, orig=None, inst=None, lyrics=None, ready={}, recs={}, done={}, t0=0, over=False, gid=r["gid"] + 1,
+                 inst_dl={"status":"idle"}, inst_file="")
         save(r)
     return view(r, u["id"])
 
