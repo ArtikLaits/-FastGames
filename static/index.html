@@ -327,6 +327,30 @@ textarea.lyi{border-radius:20px}
 @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
  .top,.game,.row,.theme,.champ,.stat,.att,.note,.hp,.pl,.vrow,.vc,.alb,.sec,.lyr,.mt2,.tr,.wake,.sh,.pch,.opt,#dial{background:rgba(40,46,110,.88)}}
 @media (prefers-reduced-motion:reduce){.amb i,.game,.sh,.wake{animation:none!important}*{transition-duration:.01ms!important}}
+
+/* ═══════════ REAL LIQUID GLASS · SVG-рефракция (как в liquid-glass-main) ═══════════ */
+/* ambient-фон: цветные огни + тонкая сетка — именно их стекло и преломляет */
+.amb{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:radial-gradient(120% 80% at 50% 0%,var(--bg2),var(--bg))}
+.amb i{position:absolute;border-radius:50%;width:78vmax;height:78vmax;will-change:transform}
+.amb i:nth-child(1){left:-28vmax;top:-26vmax;background:radial-gradient(circle,rgba(110,139,255,.55),transparent 62%);animation:drift1 26s ease-in-out infinite alternate}
+.amb i:nth-child(2){right:-34vmax;top:18vh;background:radial-gradient(circle,rgba(61,227,208,.38),transparent 62%);animation:drift2 32s ease-in-out infinite alternate}
+.amb i:nth-child(3){left:-20vmax;bottom:-34vmax;background:radial-gradient(circle,rgba(167,139,250,.5),transparent 62%);animation:drift3 29s ease-in-out infinite alternate}
+.amb i:nth-child(4){right:-14vmax;bottom:-22vmax;width:52vmax;height:52vmax;background:radial-gradient(circle,rgba(255,179,64,.34),transparent 62%);animation:drift1 36s ease-in-out infinite alternate-reverse}
+.amb::after{content:"";position:absolute;inset:0;
+ background:repeating-linear-gradient(0deg,rgba(255,255,255,.055) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(255,255,255,.055) 0 1px,transparent 1px 46px)}
+:root[data-theme=light] .amb i:nth-child(1){background:radial-gradient(circle,rgba(110,139,255,.4),transparent 62%)}
+:root[data-theme=light] .amb i:nth-child(2){background:radial-gradient(circle,rgba(0,200,180,.3),transparent 62%)}
+:root[data-theme=light] .amb i:nth-child(3){background:radial-gradient(circle,rgba(167,139,250,.38),transparent 62%)}
+:root[data-theme=light] .amb i:nth-child(4){background:radial-gradient(circle,rgba(255,170,60,.3),transparent 62%)}
+:root[data-theme=light] .amb::after{background:repeating-linear-gradient(0deg,rgba(40,50,130,.07) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(40,50,130,.07) 0 1px,transparent 1px 46px)}
+/* когда рефракция включена (Chromium) — заливка стекла почти прозрачная, чтобы был виден изгиб фона */
+.lg-on :is(.top,.game,.row,.theme,.champ,.stat,.note,.hp,.pl,.vrow:not(.on),.vc:not(.on),.alb,.sec,.mt2,.tr,.pch:not(.wait),.opt:not(.on),.ytslot,#dial,.lyr,.wake,.seg,.faqb,.pa,.chips2 .chip:not(.on)){
+ background:linear-gradient(145deg,rgba(255,255,255,.12),rgba(255,255,255,.03));
+ box-shadow:var(--sh),inset 0 0 5px 0 rgba(250,250,250,.5),inset 0 1px 0 var(--hi),inset 0 0 22px rgba(255,255,255,.05)}
+.lg-on[data-theme=light] :is(.top,.game,.row,.theme,.champ,.stat,.note,.hp,.pl,.vrow:not(.on),.vc:not(.on),.alb,.sec,.mt2,.tr,.pch:not(.wait),.opt:not(.on),.ytslot,#dial,.lyr,.wake,.faqb,.pa,.chips2 .chip:not(.on)){
+ background:linear-gradient(145deg,rgba(255,255,255,.5),rgba(255,255,255,.16))}
+.lg-on .sh{background:linear-gradient(160deg,rgba(60,66,130,.38),rgba(20,22,56,.5))}
+.lg-on[data-theme=light] .sh{background:linear-gradient(160deg,rgba(255,255,255,.7),rgba(240,243,255,.5))}
 </style></head><body><div class="amb"><i></i><i></i><i></i><i></i></div><div id="app"></div><script>
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
 const applyTheme=()=>{const dark=tg?.colorScheme?tg.colorScheme==="dark":matchMedia("(prefers-color-scheme:dark)").matches,c=dark?"#080a1c":"#e9eeff";
@@ -1072,4 +1096,40 @@ const tm=()=>{const t=el("tm");if(t&&ui.end){const l=Math.max(0,Math.ceil((ui.en
 setInterval(tm,250);
 const sp=(tg?.initDataUnsafe?.start_param||qs.get("room")||"").toUpperCase();
 sp?enter(sp,false):menu();
+
+// ═══ REAL LIQUID GLASS: преломление через SVG feDisplacementMap (порт liquid-glass-main) ═══
+// Работает там, где backdrop-filter поддерживает url(): Chromium (Telegram Desktop/Android, Chrome). На iOS/Safari остаётся CSS-стекло.
+(()=>{
+const ua=navigator.userAgent;
+if(!/Chrome\//.test(ua)||/iPhone|iPad|iPod/.test(ua))return;
+try{const t=document.createElement("div");t.style.cssText="backdrop-filter:url(#t)";if(!/url/.test(t.style.backdropFilter||""))return}catch(e){return}
+const SEL=".top,.game:not(.soon),.game.soon,.row,.theme,.champ,.stat,.note,.hp,.pl,.vrow,.vc,.alb,.sec,.mt2,.tr,.wake,.sh,.pch:not(.wait),.chips2 .chip,.opt,.ytslot,#dial,.lyr,.seg,.faqb,.pa";
+const dispMap=(h,w,r,d)=>"data:image/svg+xml;utf8,"+encodeURIComponent(`<svg height="${h}" width="${w}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg"><style>.mix{mix-blend-mode:screen}</style><defs>
+<linearGradient id="Y" x1="0" x2="0" y1="${Math.ceil(r/h*15)}%" y2="${Math.floor(100-r/h*15)}%"><stop offset="0%" stop-color="#0F0"/><stop offset="100%" stop-color="#000"/></linearGradient>
+<linearGradient id="X" x1="${Math.ceil(r/w*15)}%" x2="${Math.floor(100-r/w*15)}%" y1="0" y2="0"><stop offset="0%" stop-color="#F00"/><stop offset="100%" stop-color="#000"/></linearGradient></defs>
+<rect x="0" y="0" height="${h}" width="${w}" fill="#808080"/><g filter="blur(2px)"><rect x="0" y="0" height="${h}" width="${w}" fill="#000080"/>
+<rect x="0" y="0" height="${h}" width="${w}" fill="url(#Y)" class="mix"/><rect x="0" y="0" height="${h}" width="${w}" fill="url(#X)" class="mix"/>
+<rect x="${d}" y="${d}" height="${h-2*d}" width="${w-2*d}" fill="#808080" rx="${r}" ry="${r}" filter="blur(${d}px)"/></g></svg>`);
+const dispFilter=(h,w,r,d,s,c)=>{const m=dispMap(h,w,r,d),ch=(k,sc,v)=>`<feDisplacementMap in="SourceGraphic" in2="displacementMap" scale="${sc}" xChannelSelector="R" yChannelSelector="G"/><feColorMatrix type="matrix" values="${v}" result="${k}"/>`;
+  return"data:image/svg+xml;utf8,"+encodeURIComponent(`<svg height="${h}" width="${w}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg"><defs><filter id="displace" color-interpolation-filters="sRGB"><feImage x="0" y="0" height="${h}" width="${w}" href="${m}" result="displacementMap"/>`
+  +ch("dR",s+c*2,"1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0")+ch("dG",s+c,"0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0")+ch("dB",s,"0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0")
+  +`<feBlend in="dR" in2="dG" mode="screen"/><feBlend in2="dB" mode="screen"/></filter></defs></svg>`)+"#displace"};
+const cache=new Map(),cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+function paint(e){
+  const w=e.offsetWidth,h=e.offsetHeight;
+  if(w<24||h<24){e.style.removeProperty("backdrop-filter");return}
+  const cs=getComputedStyle(e),m=Math.min(w,h);let r=cs.borderTopLeftRadius;r=r.includes("%")?parseFloat(r)*m/100:parseFloat(r)||0;r=Math.min(r,m/2);
+  const big=e.classList.contains("sh")||e.classList.contains("top")||e.classList.contains("wake");
+  const d=Math.round(cl(m*.2,6,18)),s=Math.round(cl(m*.5,14,56)),b=big?10:2,k=[w,h,Math.round(r),d,s].join("x");
+  let u=cache.get(k);if(!u){u=dispFilter(h,w,Math.round(r),d,s,1.5);if(cache.size>150)cache.clear();cache.set(k,u)}
+  e.style.setProperty("backdrop-filter",`blur(${b/2}px) url("${u}") blur(${b}px) brightness(1.08) saturate(1.7)`);
+}
+const ro=new ResizeObserver(es=>es.forEach(x=>{if(x.target.__lgv)paint(x.target)}));
+const io=new IntersectionObserver(es=>es.forEach(x=>{const e=x.target;e.__lgv=x.isIntersecting;
+  if(x.isIntersecting)paint(e);else e.style.removeProperty("backdrop-filter")}),{rootMargin:"160px 0px"});
+function scan(){document.querySelectorAll(SEL).forEach(e=>{if(e.__lg||e.closest(".att")&&e.classList.contains("row"))return;e.__lg=1;ro.observe(e);io.observe(e)})}
+document.documentElement.classList.add("lg-on");
+let q=0;new MutationObserver(()=>{if(!q)q=requestAnimationFrame(()=>{q=0;scan()})}).observe(document.body,{childList:true,subtree:true});
+scan();addEventListener("load",()=>document.querySelectorAll(SEL).forEach(e=>e.__lgv&&paint(e)));
+})();
 </script></body></html>
